@@ -5,6 +5,7 @@ hdl/can_chk_pkg.sv
 hdl/can_checker.sv
 hdl/can_if.sv
 hdl/can_responder_if.sv
+hdl/can_profile.sv
 uvm/can_vip_pkg.sv
 selftest/tests/can_item_test.sv
 +incdir+selftest

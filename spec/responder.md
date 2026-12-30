@@ -22,7 +22,7 @@ Wire RX to the resolved bus. fd_send is a separate single-sender task for an idl
 
 ## Limits
 
-Choose Classical or FD service before traffic. The sampled timing model is quantized. Exception events and precise fault placement require the bus policy. No ISO conformance claim. See [extension API](extensions.md) for details. No qualification results.
+Receive timing uses reference ticks. Fault offsets use 1 ps precision. Report exceptional confinement events through confinement_event. See [extension API](extensions.md) for details. No qualification results.
 
 ## Companion API
 
@@ -34,3 +34,8 @@ Use standalone interface tasks only with the corresponding driver quiescent, res
 ## Extended profile
 
 [CAN FD reception, bit timing, fault states and bus-off recovery](extensions.md). The extended profile documents optional modes beyond the baseline above. Verification is deferred.
+
+
+## Mixed Classical and FD receive service with timed dominant pulses
+
+See the [profile API and configuration](profiles.md). Runtime qualification is deferred.

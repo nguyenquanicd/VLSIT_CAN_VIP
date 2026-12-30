@@ -1,0 +1,22 @@
+# CAN · Mixed Classical and FD receive service with timed dominant pulses
+
+## Usage
+
+Run fd_run with both bit periods. The receiver classifies the frame while de-stuffing. meta bits 4 through 0 encode FD, remote, extended, BRS and ESI. Use can_fault_if.pulse(offset_ns,duration_ns) on an additional dominant-only driver. Arm while idle. Offset starts at the next falling edge.
+
+## Integration
+
+Receive timing uses reference ticks. Fault offsets use 1 ps precision. Report exceptional confinement events through confinement_event.
+
+Use sim/can_vip.f from the VIP root with the UVM library available. Instantiate optional interfaces explicitly. Assign one owner per driven signal and provide reset and a testbench timeout.
+
+## Implementation
+
+- [hdl/can_responder_if.sv](../hdl/can_responder_if.sv)
+- [hdl/can_profile.sv](../hdl/can_profile.sv)
+
+See [earlier extensions](extensions.md), [responder](responder.md) and [transfer tasks](block_api.md).
+
+## Status
+
+Design reference — Bosch CAN 2.0 and ISO CAN FD frame profile. Runtime qualification is NOT_RUN. Stimulus policies cannot serve as independent RTL DUTs.

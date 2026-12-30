@@ -15,3 +15,8 @@ Classical CAN acknowledging peer, filtered remote replies, retry budget, error c
 ## Unreleased extended profile
 
 CAN FD reception, bit timing, fault states and bus-off recovery. See [integration notes](spec/extensions.md).
+
+
+## Mixed Classical and FD receive service with timed dominant pulses
+
+See the [profile API and configuration](spec/profiles.md). Runtime qualification is deferred.

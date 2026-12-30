@@ -215,7 +215,43 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
       end
       streak=prior==v?streak+1:1; prior=v; raw.push_back(v);
       if(raw.size()==14) begin ide=raw[13]; header=ide?41:22; end
-      if(header && raw.size()==header-5) begin
+      if(header && raw.size()==header-7 && !v) begin
+          // Classical FDF position is dominant. Retain the running destuffer.
+          bit remote_frame;
+          bit [14:0] residue;
+          remote_frame=raw[ide?32:12]; header=ide?39:19;
+          while(!n || raw.size()<n+15 || streak==5) begin
+            sample_fd(period,v);
+            if($isunknown(v) || (streak==5 && v==prior)) begin
+              frame.code=3; record_event(0,0,0,0); return;
+            end
+            if(streak==5) begin prior=v; streak=1; continue; end
+            streak=prior==v?streak+1:1; prior=v; raw.push_back(v);
+            if(raw.size()==header) begin
+              dlc=0;
+              for(int i=header-4;i<header;i++) dlc=2*dlc+raw[i];
+              n=header+(remote_frame?0:8*(dlc>8?8:dlc));
+            end
+          end
+          frame.count=dlc; frame.meta={remote_frame,ide,2'b00};
+          for(int i=1;i<=11;i++) frame.id=(frame.id<<1)|raw[i];
+          if(ide) for(int i=14;i<=31;i++) frame.id=(frame.id<<1)|raw[i];
+          residue=0;
+          foreach(raw[i]) begin
+            fb=residue[14]^raw[i]; residue<<=1; if(fb) residue^=15'h4599;
+          end
+          if(residue) frame.code=6;
+          for(int i=header;i<n;i+=8) begin
+            frame.data.push_back(0); base=frame.data.size()-1;
+            for(int j=0;j<8;j++) frame.data[base][7-j]=raw[i+j];
+          end
+          sample_fd(period,v); if(v!==1) frame.code=4;
+          if(acknowledge && frame.code==0) link.tx=0;
+          sample_fd(period,v); frame.side.push_back(v); link.tx=1;
+          repeat(8) begin sample_fd(period,v); if(v!==1) frame.code=4; end
+          record_event(0,frame.code==0,0,0); return;
+        end
+        if(header && raw.size()==header-5) begin
         fast=v; if(fast) period=data_ticks;
       end
       if(header && raw.size()==header) begin
@@ -223,7 +259,7 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
         dlc=0;
         for(int i=header-4;i<header;i++) dlc=2*dlc+raw[i];
         n=header+8*fd_length(dlc);
-        frame.count=dlc; frame.meta={ide,fast,raw[header-5]};
+        frame.count=dlc; frame.meta={1'b1,1'b0,ide,fast,raw[header-5]};
         for(int i=1;i<=11;i++) frame.id=(frame.id<<1)|raw[i];
         if(ide) for(int i=14;i<=31;i++) frame.id=(frame.id<<1)|raw[i];
       end

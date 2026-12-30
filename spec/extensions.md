@@ -6,7 +6,7 @@ Run fd_receive for an individual FD frame or fd_run for a dedicated FD peer inst
 
 ## Integration limits
 
-Choose Classical or FD service before traffic. The sampled timing model is quantized. Exception events and precise fault placement require the bus policy. No ISO conformance claim.
+Receive timing uses reference ticks. Fault offsets use 1 ps precision. Report exceptional confinement events through confinement_event.
 
 Use the updated sim/can_vip.f from the repository root with UVM compiled first. Additional standalone interfaces and modules require explicit instantiation. The default UVM agent does not automatically enable them. Run standalone tasks only while their pins have no other active driver. Provide external reset and timeout handling.
 
@@ -19,3 +19,8 @@ Use the updated sim/can_vip.f from the repository root with UVM compiled first. 
 ## Reference and evidence
 
 Design reference — Bosch CAN 2.0 and ISO CAN FD frame profile. Development source only. Simulation, conformance, coverage, mutation and independent RTL qualification are NOT_RUN. Never substitute these stimulus utilities for a separately sourced RTL DUT.
+
+
+## Mixed Classical and FD receive service with timed dominant pulses
+
+See the [profile API and configuration](profiles.md). Runtime qualification is deferred.

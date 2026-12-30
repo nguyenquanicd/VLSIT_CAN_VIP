@@ -31,9 +31,14 @@ Classical CAN acknowledging peer, filtered remote replies, retry budget, error c
 
 Run fd_send on a separate idle bus with nominal_ticks and data_ticks sized in reference clocks per bit. The Classical CAN responder uses one reference tick per bit.
 
-**Current limits** — Choose Classical or FD service before traffic. The sampled timing model is quantized. Exception events and precise fault placement require the bus policy. No ISO conformance claim.
+**Current limits** — Receive timing uses reference ticks. Fault offsets use 1 ps precision. Report exceptional confinement events through confinement_event.
 
 
 ## Extended profile
 
 [CAN FD reception, bit timing, fault states and bus-off recovery](spec/extensions.md). The extended profile documents optional modes beyond the baseline above. Verification is deferred.
+
+
+## Mixed Classical and FD receive service with timed dominant pulses
+
+See the [profile API and configuration](spec/profiles.md). Runtime qualification is deferred.
