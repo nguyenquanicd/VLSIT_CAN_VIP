@@ -37,3 +37,7 @@ See [timing, ownership and UVM example](serial_timing.md).
 ## Fault confinement
 
 See [CAN fault confinement and recovery](confinement.md) for sampled error flags, retry timing, counter snapshots and can_fd_recover_seq.
+
+## Mixed CAN operation
+
+See [Classical transmission and listening windows](listening.md) for data and remote frames, receive-only commands and optional reception while waiting to transmit.

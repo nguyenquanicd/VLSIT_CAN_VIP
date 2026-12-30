@@ -22,9 +22,10 @@ endclass
 class can_fd_item extends uvm_sequence_item;
   typedef enum int {ACKED,INVALID,NO_ACK,LOST_ARBITRATION,OFFLINE,
                     BUS_BUSY,BIT_ERROR,RESET_ABORT,WATCHDOG,
-                    RECOVERED,RECOVERY_TIMEOUT,NOT_BUS_OFF} result_e;
+                    RECOVERED,RECOVERY_TIMEOUT,NOT_BUS_OFF,LISTEN_DONE,LISTEN_TIMEOUT} result_e;
   rand bit [28:0] identifier;
   rand bit ide,brs;
+  bit classical,rtr;
   rand bit [3:0] dlc;
   rand byte unsigned payload[];
   int unsigned idle_limit=512,retries=0;
@@ -35,24 +36,37 @@ class can_fd_item extends uvm_sequence_item;
   int unsigned active_flags,passive_flags,flag_errors,long_dominant_events;
   result_e outcome;
   bit follow_winner,ack_winner=1;
-  can_arbitration_rx winners[$];
+  can_arbitration_rx winners[$],background[$];
+  bit listen_idle,ack_idle=1,known_idle;
+  int unsigned defer_bits,listen_count;
+  longint unsigned idle_samples;
   time started,finished;
 
   constraint id_width { !ide -> identifier<=2047; }
   constraint dlc_bytes {
-    if(dlc<=8) payload.size()==dlc;
-    if(dlc==9) payload.size()==12;
-    if(dlc==10) payload.size()==16;
-    if(dlc==11) payload.size()==20;
-    if(dlc==12) payload.size()==24;
-    if(dlc==13) payload.size()==32;
-    if(dlc==14) payload.size()==48;
-    if(dlc==15) payload.size()==64;
+    if(classical) {
+      brs==0;
+      if(rtr) payload.size()==0;
+      else if(dlc>8) payload.size()==8;
+      else payload.size()==dlc;
+    } else {
+      rtr==0;
+      if(dlc<=8) payload.size()==dlc;
+      if(dlc==9) payload.size()==12;
+      if(dlc==10) payload.size()==16;
+      if(dlc==11) payload.size()==20;
+      if(dlc==12) payload.size()==24;
+      if(dlc==13) payload.size()==32;
+      if(dlc==14) payload.size()==48;
+      if(dlc==15) payload.size()==64;
+    }
   }
   `uvm_object_utils_begin(can_fd_item)
     `uvm_field_int(identifier,UVM_DEFAULT)
     `uvm_field_int(ide,UVM_DEFAULT)
     `uvm_field_int(brs,UVM_DEFAULT)
+    `uvm_field_int(classical,UVM_DEFAULT)
+    `uvm_field_int(rtr,UVM_DEFAULT)
     `uvm_field_int(dlc,UVM_DEFAULT)
     `uvm_field_array_int(payload,UVM_DEFAULT)
     `uvm_field_int(idle_limit,UVM_DEFAULT)
@@ -60,6 +74,13 @@ class can_fd_item extends uvm_sequence_item;
     `uvm_field_int(follow_winner,UVM_DEFAULT)
     `uvm_field_int(ack_winner,UVM_DEFAULT)
     `uvm_field_queue_object(winners,UVM_DEFAULT)
+    `uvm_field_queue_object(background,UVM_DEFAULT)
+    `uvm_field_int(listen_idle,UVM_DEFAULT)
+    `uvm_field_int(ack_idle,UVM_DEFAULT)
+    `uvm_field_int(known_idle,UVM_DEFAULT)
+    `uvm_field_int(defer_bits,UVM_DEFAULT)
+    `uvm_field_int(listen_count,UVM_DEFAULT)
+    `uvm_field_int(idle_samples,UVM_DEFAULT)
     `uvm_field_int(attempts,UVM_DEFAULT)
     `uvm_field_int(lost_at,UVM_DEFAULT)
     `uvm_field_int(tx_errors,UVM_DEFAULT)
@@ -115,12 +136,40 @@ class can_fd_recover_seq extends can_fd_seq;
   endtask
 endclass
 
+class can_fd_listen_seq extends can_fd_seq;
+  `uvm_object_utils(can_fd_listen_seq)
+  function new(string name="can_fd_listen_seq");
+    super.new(name);
+    command.listen_count=1;
+    command.ack_idle=0;
+  endfunction
+  virtual task body();
+    if(command==null || !command.listen_count || command.recovery_only)
+      `uvm_fatal("CAN_FD","Expected a positive receive count")
+    super.body();
+  endtask
+endclass
+
 class can_fd_driver extends uvm_driver #(can_fd_item);
   `uvm_component_utils(can_fd_driver)
   virtual can_responder_if vif;
   int unsigned watchdog=200000;
   function new(string name,uvm_component parent);
     super.new(name,parent);
+  endfunction
+  function void drain_background(can_fd_item q);
+    q.idle_samples+=vif.idle_samples;
+    vif.idle_samples=0;
+    while(vif.idle_frames.size()) begin
+      can_responder_pkg::packet f=vif.idle_frames.pop_front();
+      can_arbitration_rx w=new("background");
+      w.attempt=q.listen_count?0:q.attempts+1; w.loss_index='1;
+      w.identifier=f.id; w.meta=f.meta; w.dlc=f.count; w.decode_status=f.code;
+      w.ack_level=f.side.size()?f.side[0][0]:1'bx;
+      w.payload=new[f.data.size()];
+      foreach(f.data[i]) w.payload[i]=f.data[i][7:0];
+      q.background.push_back(w);
+    end
   endfunction
   task transmit(can_fd_item q);
     can_responder_pkg::packet p;
@@ -136,15 +185,29 @@ class can_fd_driver extends uvm_driver #(can_fd_item);
       if(!q.recovered) begin q.outcome=can_fd_item::RECOVERY_TIMEOUT; return; end
       if(q.recovery_only) begin q.outcome=can_fd_item::RECOVERED; return; end
     end
+    if(q.listen_count) begin
+      vif.listen_window(vif.rx_nominal_ticks,vif.rx_data_ticks,q.idle_limit,
+                        q.listen_count,q.ack_idle,q.known_idle,code);
+      drain_background(q);
+      case(code)
+        0:q.outcome=can_fd_item::LISTEN_DONE;
+        5:q.outcome=can_fd_item::LISTEN_TIMEOUT;
+        default:q.outcome=can_fd_item::result_e'(code);
+      endcase
+      return;
+    end
     vif.follow_winner=q.follow_winner; vif.ack_winner=q.ack_winner;
+    vif.listen_idle=q.listen_idle; vif.ack_idle=q.ack_idle; vif.defer_bits=q.defer_bits;
     p=new(); p.id=q.identifier; p.count=q.dlc;
     foreach(q.payload[i]) p.data.push_back(q.payload[i]);
-    if(!q.idle_limit || p.data.size()!=vif.fd_length(q.dlc) || (!q.ide && q.identifier>2047))
+    if(!q.idle_limit || !vif.valid_frame(p,q.ide,q.brs,q.classical,q.rtr))
       return;
     forever begin
-      vif.fd_retry(p,q.ide,q.brs,vif.rx_nominal_ticks,vif.rx_data_ticks,q.idle_limit,code,after_winner);
+      vif.known_idle=q.known_idle && !q.attempts;
+      vif.fd_retry(p,q.ide,q.brs,vif.rx_nominal_ticks,vif.rx_data_ticks,q.idle_limit,code,after_winner,q.classical,q.rtr);
+      drain_background(q);
       q.outcome=can_fd_item::result_e'(code);
-      if(code inside {1,4,5}) return;
+      if(code inside {1,4,5,7}) return;
       q.attempts++;
       after_winner=0;
       if(code==6) q.lost_at=vif.lost_at;
@@ -167,7 +230,8 @@ class can_fd_driver extends uvm_driver #(can_fd_item);
   endtask
   task run_phase(uvm_phase phase);
     int unsigned saved_retries;
-    bit saved_follow,saved_ack;
+    bit saved_follow,saved_ack,saved_listen,saved_ack_idle,saved_known;
+    int unsigned saved_defer;
     if(vif.running || vif.fd_source_running) `uvm_fatal("CAN_FD","Node already owned")
     vif.fd_source_running=1;
     vif.idle();
@@ -175,7 +239,10 @@ class can_fd_driver extends uvm_driver #(can_fd_item);
       bit done,reset_seen;
       seq_item_port.get_next_item(req);
       req.started=$time; req.attempts=0; req.lost_at=0; req.outcome=can_fd_item::INVALID;
-      req.winners.delete();
+      req.winners.delete(); req.background.delete(); req.idle_samples=0;
+      vif.idle_frames.delete(); vif.idle_samples=0;
+      saved_listen=vif.listen_idle; saved_ack_idle=vif.ack_idle;
+      saved_known=vif.known_idle; saved_defer=vif.defer_bits;
       req.recovered=0; req.recovery_samples=0; req.recovery_groups=0; req.recovery_run=0;
       req.initial_tec=0; req.initial_rec=0;
       saved_follow=vif.follow_winner; saved_ack=vif.ack_winner;
@@ -193,6 +260,9 @@ class can_fd_driver extends uvm_driver #(can_fd_item);
         repeat(watchdog) @(posedge vif.clk);
       join_any
       disable fork;
+      drain_background(req);
+      vif.listen_idle=saved_listen; vif.ack_idle=saved_ack_idle;
+      vif.known_idle=saved_known; vif.defer_bits=saved_defer;
       vif.retry_limit=saved_retries;
       vif.follow_winner=saved_follow; vif.ack_winner=saved_ack;
       vif.sampling_fast=0;

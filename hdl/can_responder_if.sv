@@ -273,28 +273,52 @@ interface can_responder_if  (
   // already consumed bus time, including dynamic stuff bits.
   typedef bit wire_prefix_t[$];
   int unsigned lost_at;
+  function automatic bit valid_frame(input packet frame,input bit ide,brs,classical,rtr);
+    if(frame==null || frame.count>15 || frame.id>(ide?'h1fffffff:'h7ff)) return 0;
+    if(classical) return !brs && frame.data.size()==(rtr?0:(frame.count>8?8:frame.count));
+    return !rtr && frame.data.size()==fd_length(frame.count);
+  endfunction
   task automatic fd_send(input packet frame,input bit ide,brs,esi,
-                         input int unsigned nominal_ticks,data_ticks,output bit ack);
+                         input int unsigned nominal_ticks,data_ticks,output bit ack,
+                         input bit classical=0,rtr=0);
     bit raw[$],coded[$],prev,feedback;
     bit [3:0] dlc,sbc;
     bit [20:0] crc,poly;
     int width,stuffs,streak,rate_index,rate_index_coded,base_tail;
     bit arbitration_slot[int],arbitration_stuff[int];
+    int last_arbitration_bit;
     wire_prefix_t sampled;
     last_winner=null;
     ack=0; dlc=frame.count; arbitration_lost=0; tx_bit_error=0; lost_at=0;
-    if(tx_errors>=256 || frame.id>(ide?29'h1fffffff:11'h7ff) || frame.count>15 || frame.data.size()!=fd_length(dlc) || !nominal_ticks || !data_ticks) return;
+    if(tx_errors>=256 || !valid_frame(frame,ide,brs,classical,rtr) || !nominal_ticks || !data_ticks) return;
     raw.push_back(0);
     for(int j=10;j>=0;j--) raw.push_back(frame.id[j+(ide?18:0)]);
-    raw.push_back(ide); raw.push_back(ide);
+    raw.push_back(ide || rtr); raw.push_back(ide);
     if(ide) begin
       for(int j=17;j>=0;j--) raw.push_back(frame.id[j]);
-      raw.push_back(0);
+      raw.push_back(rtr);
     end
-    raw.push_back(1); raw.push_back(0); raw.push_back(brs);
-    rate_index=raw.size()-1; raw.push_back(esi);
+    if(classical) begin
+      if(ide) raw.push_back(0); // r1
+      raw.push_back(0); // r0
+      rate_index=-1;
+      rate_index_coded=-1;
+    end else begin
+      raw.push_back(1); raw.push_back(0); raw.push_back(brs);
+      rate_index=raw.size()-1; raw.push_back(esi);
+    end
     for(int j=3;j>=0;j--) raw.push_back(dlc[j]);
     foreach(frame.data[i]) for(int j=7;j>=0;j--) raw.push_back(frame.data[i][j]);
+    if(classical) begin
+      bit [14:0] residue;
+      residue=0;
+      foreach(raw[i]) begin
+        feedback=residue[14]^raw[i];
+        residue<<=1;
+        if(feedback) residue^=15'h4599;
+      end
+      for(int j=14;j>=0;j--) raw.push_back(residue[j]);
+    end
     streak=0; stuffs=0;
     foreach(raw[i]) begin
       if(streak==5) begin
@@ -303,17 +327,25 @@ interface can_responder_if  (
         coded.push_back(prev); stuffs++; streak=1;
       end
       // A dominant level replacing a recessive stuff bit is a bit error.
-      if(i>=1 && i<=(ide?32:12)) arbitration_slot[coded.size()]=1;
+      if(i>=1 && i<=(ide?32:12)) begin
+        arbitration_slot[coded.size()]=1;
+        last_arbitration_bit=coded.size();
+      end
       if(i==rate_index) rate_index_coded=coded.size();
       coded.push_back(raw[i]); streak=raw[i]==prev?streak+1:1; prev=raw[i];
     end
-    sbc[3:1]=stuffs[2:0]^(stuffs[2:0]>>1); sbc[0]=^sbc[3:1];
-    width=frame.data.size()<=16?17:21;
-    poly=width==17?21'h1685b:21'h102899;
-    crc=1<<(width-1);
-    for(int i=0;i<coded.size()+4;i++) begin
-      feedback=crc[width-1]^(i<coded.size()?coded[i]:sbc[3-i+coded.size()]);
-      crc<<=1; if(feedback) crc^=poly;
+    if(classical) begin
+      if(streak==5) coded.push_back(!prev);
+      width=0;
+    end else begin
+      sbc[3:1]=stuffs[2:0]^(stuffs[2:0]>>1); sbc[0]=^sbc[3:1];
+      width=frame.data.size()<=16?17:21;
+      poly=width==17?21'h1685b:21'h102899;
+      crc=1<<(width-1);
+      for(int i=0;i<coded.size()+4;i++) begin
+        feedback=crc[width-1]^(i<coded.size()?coded[i]:sbc[3-i+coded.size()]);
+        crc<<=1; if(feedback) crc^=poly;
+      end
     end
     foreach(coded[i]) begin
       logic observed;
@@ -334,7 +366,7 @@ interface can_responder_if  (
         if(brs && i==rate_index_coded) repeat(data_ticks-data_ticks*sample_percent/100) link.tick();
         else repeat(ticks-point) link.tick();
       end
-      if(follow_winner && i<rate_index_coded) sampled.push_back(observed);
+      if(follow_winner && i<=last_arbitration_bit) sampled.push_back(observed);
       if(observed!==coded[i]) begin
         link.tx=1; lost_at=i;
         arbitration_lost=arbitration_slot.exists(i) && coded[i] && observed===0;
@@ -359,7 +391,7 @@ interface can_responder_if  (
       int ticks;
       ticks=brs?data_ticks:nominal_ticks;
       sampling_fast=brs;
-      for(int i=0;i<width+4;i++) begin
+      if(!classical) for(int i=0;i<width+4;i++) begin
         if(i%4==0) begin
           expected=!link.tx; link.tx=expected;
           sample_fd(ticks,observed);
@@ -375,7 +407,7 @@ interface can_responder_if  (
         end
       end
       // Number of transmitted bits before the CRC delimiter.
-      base_tail=coded.size()+width+4+(width+7)/4;
+      base_tail=coded.size()+(classical?0:width+4+(width+7)/4);
       link.tx=1;
       sample_fd(ticks,observed,0,brs?nominal_ticks:0);
       sampling_fast=0;
@@ -633,33 +665,99 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
       if(auto_error_flags && f.code) report_fault(nominal_ticks);
     end
   endtask
-task automatic fd_retry(input packet frame,input bit ide,brs,
-      input int unsigned nominal_ticks,data_ticks,idle_limit,output int unsigned result,
-      input bit after_winner=0);
-    bit ack;
-    result=1;
-    if(!idle_limit || !nominal_ticks || !data_ticks || frame.count>15 ||
-       frame.data.size()!=fd_length(frame.count) || frame.id>(ide?'h1fffffff:'h7ff)) return;
-    for(int i=0;i<=retry_limit;i++) begin
-      int recessive,required;
-      // A decoded winner has already supplied its ACK delimiter and EOF.
-      // Count only intermission before re-entering arbitration.
-      required=after_winner?3:(node_state()==ERROR_PASSIVE?19:11);
-      if(node_state()==BUS_OFF) begin result=4; return; end
-      // report_fault has already observed the delimiter and completed
-      // transmitter intermission and any required suspend interval.
-      if(retry_boundary && flag_finished==$realtime && rx===1) required=0;
-      retry_boundary=0;
-      recessive=0;
-      repeat(required?idle_limit:0) begin
-        logic bus_sample;
-        nominal_bit(nominal_ticks,bus_sample);
-        recessive=bus_sample===1?recessive+1:0;
-        if(bus_sample!==1 && required==3) required=11;
-        if(recessive>=required) break;
+  // Optional reception during the nominal idle search. The standalone
+  // interface publishes directly. A UVM owner drains the per-call log.
+  bit listen_idle,ack_idle=1,known_idle;
+  int unsigned defer_bits,idle_samples;
+  packet idle_frames[$];
+  task automatic search_bit(input int unsigned ticks,input bit eligible,output logic level);
+    bit falling;
+    // Synchronize to SOF even when the request began between bit boundaries.
+    if(!eligible || rx!==1) begin
+      nominal_bit(ticks,level);
+      return;
+    end
+    fork begin
+      fork
+        begin wait(rx===0); falling=1; end
+        nominal_bit(ticks,level);
+      join_any
+      disable fork;
+    end join
+    if(falling) nominal_bit(ticks,level);
+  endtask
+
+  task automatic seek_bus(input int unsigned nominal_ticks,data_ticks,budget,
+      input bit after_frame,listen,acknowledge,initial_idle,
+      input int unsigned guard_bits,wanted,output int unsigned result);
+    longint unsigned run,required;
+    int unsigned threshold,received;
+    bit established;
+    result=1; link.tx=1; sampling_fast=0;
+    if(!budget || !nominal_ticks || !data_ticks) return;
+    if(node_state()==BUS_OFF) begin result=4; return; end
+    established=initial_idle && rx===1;
+    threshold=after_frame?2:10;
+    required=after_frame?3:(node_state()==ERROR_PASSIVE?19:11);
+    if(retry_boundary && flag_finished==$realtime && rx===1) begin
+      required=0; established=1;
+    end
+    retry_boundary=0;
+    required+=guard_bits;
+    run=0; received=0;
+    if(!wanted && !required) begin result=0; return; end
+    repeat(budget) begin
+      logic level;
+      bit eligible;
+      eligible=listen && (established || run>=threshold);
+      search_bit(nominal_ticks,eligible,level);
+      if(rst_n!==1) begin result=7; return; end
+      idle_samples++;
+      if(level===1) begin
+        run++;
+        if(!wanted && run>=required) begin result=0; return; end
+      end else if(eligible && level===0) begin
+        packet f;
+        wire_prefix_t prefix;
+        // SOF has already consumed a nominal bit.
+        prefix.push_back(0);
+        decode_wire(nominal_ticks,data_ticks,acknowledge,f,prefix);
+        link.tx=1; sampling_fast=0;
+        if(fd_source_running) idle_frames.push_back(f);
+        else notify_request(f);
+        received++;
+        if(f.code && acknowledge && auto_error_flags) report_fault(nominal_ticks);
+        if(wanted && received>=wanted) begin result=0; return; end
+        run=0; established=0;
+        threshold=f.code?10:2;
+        required=(f.code?64'd11:64'd3)+guard_bits;
+      end else begin
+        established=0; run=0; threshold=10;
+        required=(node_state()==ERROR_PASSIVE?64'd19:64'd11)+guard_bits;
       end
-      if(recessive<required) begin result=5; return; end
-      fd_send(frame,ide,brs,node_state()==ERROR_PASSIVE,nominal_ticks,data_ticks,ack);
+    end
+    result=5;
+  endtask
+
+  task automatic listen_window(input int unsigned nominal_ticks,data_ticks,budget,count,
+      input bit acknowledge,initial_idle,output int unsigned result);
+    idle_frames.delete(); idle_samples=0;
+    if(!count) begin result=1; return; end
+    seek_bus(nominal_ticks,data_ticks,budget,0,1,acknowledge,initial_idle,0,count,result);
+  endtask
+
+  task automatic fd_retry(input packet frame,input bit ide,brs,
+      input int unsigned nominal_ticks,data_ticks,idle_limit,output int unsigned result,
+      input bit after_winner=0,classical=0,rtr=0);
+    bit ack;
+    idle_frames.delete(); idle_samples=0;
+    result=1;
+    if(!idle_limit || !nominal_ticks || !data_ticks || !valid_frame(frame,ide,brs,classical,rtr)) return;
+    for(int i=0;i<=retry_limit;i++) begin
+      seek_bus(nominal_ticks,data_ticks,idle_limit,after_winner,listen_idle,ack_idle,
+               known_idle && !i && !after_winner,defer_bits,0,result);
+      if(result) return;
+      fd_send(frame,ide,brs,node_state()==ERROR_PASSIVE,nominal_ticks,data_ticks,ack,classical,rtr);
       if(ack) begin result=0; return; end
       after_winner=arbitration_lost && last_winner!=null && last_winner.code==0;
       result=arbitration_lost?3:tx_bit_error?6:2;

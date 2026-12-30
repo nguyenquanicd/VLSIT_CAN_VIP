@@ -39,4 +39,8 @@ Set recover_before_send on a normal can_fd_seq to request one recovery window if
 
 Inspect initial_tec, initial_rec, tx_errors, rx_errors, error_passive and bus_off on the completed item. active_flags, passive_flags, flag_errors and long_dominant_events are cumulative snapshots since node initialization or reset. An outer watchdog or reset can interrupt an operation before its window results are copied. Observe the corresponding outcome before consuming the data.
 
-The idle search does not reconstruct unrelated traffic. Use a separate passive observer for continuous monitoring. Functional qualification is pending.
+Set listen_idle to receive frames during the idle search. Use a separate passive observer for continuous monitoring. Functional qualification is pending.
+
+## Mixed CAN operation
+
+See [Classical transmission and listening windows](listening.md) for data and remote frames, receive-only commands and optional reception while waiting to transmit.

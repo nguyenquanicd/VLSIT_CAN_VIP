@@ -59,7 +59,8 @@
     "can_retry_frame_seq",
     "can_chain_seq",
     "can_fd_seq",
-    "can_fd_recover_seq"
+    "can_fd_recover_seq",
+    "can_fd_listen_seq"
   ],
   "monitor_extension": "Classic and FD frame integrity",
   "responder_api": "reply_to",

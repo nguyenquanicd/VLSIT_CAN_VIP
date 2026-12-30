@@ -31,7 +31,7 @@ The transmit outcome describes the local frame. A later successful retry retains
 
 Set follow_winner and ack_winner on can_responder_if before fd_send or fd_retry. last_winner holds the last attempt's decode until another send starts. Consume requests to obtain a snapshot per decoded winner. The UVM FD source stores snapshots directly on the sequence item and avoids duplicate mailbox traffic.
 
-Following a successful decode, fd_retry counts three recessive intermission bits before retrying. A dominant interruption restarts idle acquisition. The node does not monitor arbitrary unrelated frames during idle acquisition. For continuous reception use fd_run on a separately owned node.
+Following a successful decode, fd_retry counts three recessive intermission bits before retrying. A dominant interruption restarts idle acquisition. Enable listen_idle to receive other frames during idle acquisition. For continuous reception use fd_run on a separately owned node.
 
 ## Transmit completion
 
@@ -42,3 +42,7 @@ Functional qualification remains deferred.
 ## Fault confinement
 
 See [CAN fault confinement and recovery](confinement.md) for sampled error flags, retry timing, counter snapshots and can_fd_recover_seq.
+
+## Mixed CAN operation
+
+See [Classical transmission and listening windows](listening.md) for data and remote frames, receive-only commands and optional reception while waiting to transmit.

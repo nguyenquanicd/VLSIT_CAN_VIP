@@ -6,7 +6,7 @@ Set rx_nominal_ticks and rx_data_ticks before build. These specify the two perio
 
 BRS uses nominal timing up to the sample point. A recessive sample selects data timing for the rest of the bit. The CRC delimiter starts at data timing and ends with the nominal post-sample interval. This follows the [CAN FD timing discussion from Kvaser](https://kvaser.com/can-fd-protocol-tutorial/).
 
-The item constrains 11-bit or 29-bit identifiers and maps DLC to 0–8, 12, 16, 20, 24, 32, 48 or 64 payload bytes. Set retries to the number of additional attempts after a transmission failure. The idle search is limited by idle_limit in nominal bits. ESI follows the node error state. Inspect outcome, attempts, lost_at and tx_errors after completion. BUS_BUSY and OFFLINE end the sequence without retry. A watchdog releases the driver. A reset clears the error counters. A transmitted frame is not proof of delivery to the intended application.
+In FD mode the item constrains 11-bit or 29-bit identifiers and maps DLC to 0–8, 12, 16, 20, 24, 32, 48 or 64 payload bytes. Set retries to the number of additional attempts after a transmission failure. The idle search is limited by idle_limit in nominal bits. ESI follows the node error state. Inspect outcome, attempts, lost_at and tx_errors after completion. BUS_BUSY and OFFLINE end the sequence without retry. A watchdog releases the driver. A reset clears the error counters. A transmitted frame is not proof of delivery to the intended application.
 
 ## UVM example
 
@@ -23,3 +23,7 @@ endtask
 ~~~
 
 Static compilation only. Runtime qualification is deferred.
+
+## Mixed CAN operation
+
+See [Classical transmission and listening windows](listening.md) for data and remote frames, receive-only commands and optional reception while waiting to transmit.
