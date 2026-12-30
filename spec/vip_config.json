@@ -57,9 +57,11 @@
   "injection": "UNKNOWN_TX",
   "service_sequences": [
     "can_retry_frame_seq",
-    "can_chain_seq"
+    "can_chain_seq",
+    "can_fd_seq"
   ],
   "monitor_extension": "Classic and FD frame integrity",
   "responder_api": "reply_to",
-  "responder_policy": "Filtered remote replies and mixed FD receive"
+  "responder_policy": "Filtered remote replies and mixed FD receive",
+  "serial_timing": "CAN FD source and bit-rate transitions"
 }

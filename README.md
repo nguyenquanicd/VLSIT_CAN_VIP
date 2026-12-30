@@ -72,3 +72,8 @@ See [sequence classes and monitor coverage](spec/stimulus.md). Runtime qualifica
 ## Sequenced operations
 
 See [multi-step UVM operations](spec/services.md) for command fields and an example.
+
+
+## CAN FD source and bit-rate transitions
+
+See [timing, ownership and UVM example](spec/serial_timing.md).

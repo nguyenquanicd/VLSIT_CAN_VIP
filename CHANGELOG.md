@@ -64,3 +64,8 @@ Runtime qualification remains deferred.
 In classic mode only filtered remote requests open tickets. Supply the DLC number of bytes. Alternatively select mixed_fd_rx before serve and set rx_nominal_ticks and rx_data_ticks above zero. This runs the mixed classic and FD receive loop under the responder reset guard. It publishes observations without opening tickets. Do not start another fd_run on the same bus.
 
 See [response policy and reset behavior](spec/responder.md).
+
+
+## CAN FD source and bit-rate transitions
+
+See [timing, ownership and UVM example](spec/serial_timing.md).

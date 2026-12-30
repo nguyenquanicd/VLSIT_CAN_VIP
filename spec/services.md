@@ -28,3 +28,8 @@ Each service uses the existing active driver's hooks and watchdog. Configure all
 
 
 Runtime qualification remains deferred.
+
+
+## CAN FD source and bit-rate transitions
+
+See [timing, ownership and UVM example](serial_timing.md).

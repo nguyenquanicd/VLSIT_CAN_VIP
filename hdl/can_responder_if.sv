@@ -96,7 +96,10 @@ interface can_responder_if  (
 
   real nominal_sample=0.8,data_sample=0.7;
   bit sampling_fast;
-  task automatic sample_fd(input int ticks,output logic v);
+  // BRS uses nominal timing up to its sample point and data timing
+  // thereafter. The CRC delimiter makes the opposite transition.
+  task automatic sample_fd(input int ticks,output logic v,
+      input bit brs_slot=0,input int next_ticks=0);
     int sp,lim,phase;
     logic last;
     bit adjusted;
@@ -111,10 +114,15 @@ interface can_responder_if  (
       adjust=previous_fall-start_at;
       if(adjust>0 && limit>0) begin
         if(adjust>limit) adjust=limit;
-        #(adjust); v=rx; #(duration-point);
+        #(adjust); v=rx;
+        if(next_ticks && (!brs_slot || v===1))
+          #(brs_slot?data_ns*(1.0-data_sample):nominal_ns*(1.0-nominal_sample));
+        else #(duration-point);
       end else begin
         v=rx;
-        if(limit>0) begin
+        if(next_ticks && (!brs_slot || v===1)) begin
+          #(brs_slot?data_ns*(1.0-data_sample):nominal_ns*(1.0-nominal_sample));
+        end else if(limit>0) begin
           fork begin
             fork
               #(duration-point);
@@ -142,7 +150,12 @@ interface can_responder_if  (
         end
         adjusted=1;
       end
-      if(i==sp) v=rx;
+      if(i==sp) begin
+        if(!sp) #1ps;
+        v=rx;
+        if(next_ticks && (!brs_slot || v===1))
+          lim=i+next_ticks-(next_ticks*sample_percent/100);
+      end
       last=rx; link.tick();
     end
   endtask
@@ -161,7 +174,7 @@ interface can_responder_if  (
     bit [20:0] crc,poly;
     int width,stuffs,streak,rate_index,rate_index_coded,arbitration_end;
     ack=0; dlc=frame.count; arbitration_lost=0; tx_bit_error=0; lost_at=0;
-    if(tx_errors>=256 || frame.count>15 || frame.data.size()!=fd_length(dlc) || !nominal_ticks || !data_ticks) return;
+    if(tx_errors>=256 || frame.id>(ide?29'h1fffffff:11'h7ff) || frame.count>15 || frame.data.size()!=fd_length(dlc) || !nominal_ticks || !data_ticks) return;
     raw.push_back(0);
     for(int j=10;j>=0;j--) raw.push_back(frame.id[j+(ide?18:0)]);
     raw.push_back(ide); raw.push_back(ide);
@@ -170,7 +183,7 @@ interface can_responder_if  (
       raw.push_back(0);
     end
     raw.push_back(1); raw.push_back(0); raw.push_back(brs);
-    rate_index=raw.size(); raw.push_back(esi);
+    rate_index=raw.size()-1; raw.push_back(esi);
     for(int j=3;j>=0;j--) raw.push_back(dlc[j]);
     foreach(frame.data[i]) for(int j=7;j>=0;j--) raw.push_back(frame.data[i][j]);
     streak=0; stuffs=0;
@@ -191,17 +204,21 @@ interface can_responder_if  (
     foreach(coded[i]) begin
       logic observed;
       bit fast;
-      fast=brs && i>=rate_index_coded;
+      fast=brs && i>rate_index_coded;
       link.tx=coded[i];
       if(nominal_ns>0 && data_ns>0) begin
         realtime duration,point;
         duration=fast?data_ns:nominal_ns; point=duration*(fast?data_sample:nominal_sample);
-        #(point); observed=rx; #(duration-point);
+        #(point); observed=rx;
+        if(brs && i==rate_index_coded) #(data_ns*(1.0-data_sample));
+        else #(duration-point);
       end else begin
         int ticks,point;
         ticks=fast?data_ticks:nominal_ticks; point=ticks*sample_percent/100;
         if(!point) #1ps;
-        repeat(point) link.tick(); observed=rx; repeat(ticks-point) link.tick();
+        repeat(point) link.tick(); observed=rx;
+        if(brs && i==rate_index_coded) repeat(data_ticks-data_ticks*sample_percent/100) link.tick();
+        else repeat(ticks-point) link.tick();
       end
       if(observed!==coded[i]) begin
         link.tx=1; lost_at=i;
@@ -217,12 +234,17 @@ interface can_responder_if  (
       link.tx=i<4?sbc[3-i]:crc[width+3-i];
       bit_wait(1,brs?data_ticks:nominal_ticks,brs);
     end
-    link.tx=1; bit_wait(1,nominal_ticks,0);
+    link.tx=1;
+    if(!brs) bit_wait(1,nominal_ticks,0);
+    else if(nominal_ns>0 && data_ns>0) begin
+      #(data_ns*data_sample); #(nominal_ns*(1.0-nominal_sample));
+    end else repeat(data_ticks*sample_percent/100+nominal_ticks-nominal_ticks*sample_percent/100) link.tick();
     if(nominal_ns>0 && data_ns>0) begin
       #(nominal_ns*nominal_sample); ack=rx===0; #(nominal_ns*(1.0-nominal_sample));
     end else begin
       int point;
       point=nominal_ticks*sample_percent/100;
+      if(!point) #1ps;
       repeat(point) link.tick(); ack=rx===0; repeat(nominal_ticks-point) link.tick();
     end record_event(1,ack,0,!ack);
     bit_wait(11,nominal_ticks,0);
@@ -258,10 +280,15 @@ interface can_responder_if  (
     end
   endtask
 
+  bit fd_source_running=0;
+  task automatic release_tx();
+    link.idle();
+  endtask
+  always @(negedge rst_n) if(fd_source_running) idle();
   bit mixed_fd_rx=0;
   int unsigned rx_nominal_ticks=1,rx_data_ticks=1;
   task automatic serve();
-    if(running) $fatal(1,"Responder already active");
+    if(running || fd_source_running) $fatal(1,"CAN node already active");
     running=1;
     idle();
     forever begin
@@ -300,7 +327,8 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
     end
     period=nominal_ticks; streak=0; stuffs=0; n=0; header=0;
     forever begin
-      sample_fd(period,v);
+      if(header && raw.size()==header-6 && streak!=5) sample_fd(period,v,1,data_ticks);
+      else sample_fd(period,v);
       if($isunknown(v)) begin frame.code=2; record_event(0,0,0,0); return; end
       coded.push_back(v);
       if(streak==5) begin
@@ -378,8 +406,10 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
         fb=crc[width-1]^v; crc<<=1; if(fb) crc^=poly;
       end else if(v!==crc[width+3-i]) frame.code=6;
     end
+    if(sampling_fast) sample_fd(data_ticks,v,0,nominal_ticks);
+    else sample_fd(nominal_ticks,v);
     sampling_fast=0;
-    sample_fd(nominal_ticks,v); if(v!==1) frame.code=4;
+    if(v!==1) frame.code=4;
     if(acknowledge && frame.code==0) link.tx=0;
     sample_fd(nominal_ticks,v); frame.side.push_back(v); link.tx=1;
     repeat(8) begin sample_fd(nominal_ticks,v); if(v!==1) frame.code=4; end

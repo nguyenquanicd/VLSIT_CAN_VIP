@@ -12,4 +12,5 @@ package can_vip_pkg;
   `include "can_seq.svh"
   `include "can_library.svh"
   `include "can_responder.svh"
+  `include "can_fd.svh"
 endpackage

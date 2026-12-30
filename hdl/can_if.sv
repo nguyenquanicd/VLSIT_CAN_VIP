@@ -13,7 +13,7 @@ interface can_if(input logic clk, rst_n);
     if(streak==5) begin prev=!v; tx=prev; tick(); streak=1; end
   endtask
   task automatic idle();
-    tx='0; tx=1;
+    tx=1;
   endtask
   task automatic transfer(
     input bit [10:0] identifier,

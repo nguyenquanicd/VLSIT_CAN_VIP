@@ -202,6 +202,7 @@ class can_monitor extends uvm_monitor;
       13:return 32; 14:return 48; 15:return 64; default:return code;
     endcase
   endfunction
+  bit sampled_bit;
   bit wire_body[$];
   function void check_integrity();
     bit [20:0] residue,poly;
@@ -305,17 +306,27 @@ class can_monitor extends uvm_monitor;
       frame=begin_transfer("can_frame");
       frame.fd=0; frame.brs=0; frame.esi=0; frame.remote_frame=0; frame.identifier=0; frame.crc=0;
       frame.stuff_code=0; frame.stuff_count=0;
-      period=cfg.nominal_ticks; remaining=period; raw.delete(); wire_body.delete(); run=0;
+      sampled_bit=0; period=cfg.nominal_ticks; remaining=period; raw.delete(); wire_body.delete(); run=0;
       header=0; tail=0; crc_bits=0; body_end=0; expect_final_stuff=0;
     end
     previous=level;
     sample_in=(period*cfg.sample_percent)/100;
     if(sample_in>=period) sample_in=period-1;
-    if(period-remaining==sample_in) take_bit(level);
+    if(!sampled_bit && period-remaining==sample_in) begin
+      bit was_fast;
+      sampled_bit=1; was_fast=frame.brs;
+      take_bit(level);
+      if(frame!=null) begin
+        if(!was_fast && frame.brs)
+          remaining=cfg.data_ticks-cfg.data_ticks*cfg.sample_percent/100;
+        else if(was_fast && tail==2)
+          remaining=cfg.nominal_ticks-cfg.nominal_ticks*cfg.sample_percent/100;
+      end
+    end
     remaining--;
     if(remaining<=0 && frame!=null) begin
-      period=frame.brs && !tail?cfg.data_ticks:cfg.nominal_ticks;
-      remaining=period;
+      period=frame.brs && tail<=1?cfg.data_ticks:cfg.nominal_ticks;
+      sampled_bit=0; remaining=period;
     end
   endfunction
 endclass
