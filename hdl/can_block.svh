@@ -53,6 +53,7 @@ task automatic transfer_block(
 endtask
 
 // Capture from resolved bus inputs. The UVM driver supplies the watchdog.
+bit ack_enabled=0;
 task automatic capture_frame(
     output logic [31:0] words[$],
     output logic [31:0] responses[$],
@@ -101,7 +102,9 @@ task automatic capture_frame(
     words.push_back(0);
     for(int k=0;k<8;k++) words[j][7-k]=frame_bits[header+8*j+k];
   end
-  tick(); responses.push_back(rx);
-  repeat(8) begin tick(); if(rx!==1) status=2; end
+  tick();
+  if(ack_enabled && !status) tx=0;
+  tick(); responses.push_back(rx); tx=1;
+  repeat(7) begin tick(); if(rx!==1) status=2; end
 
 endtask

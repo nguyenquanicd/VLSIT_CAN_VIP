@@ -15,9 +15,16 @@ One byte per entry. DLC must equal queue length except for remote frames, which 
 
 Status 0 indicates task completion, 1 rejects an invalid option or length, 2 reports a bus or frame error, 3 reports busy or arbitration loss, and 4 reports reset or watchdog expiry. Inspect responses and words after the sequence finishes. A partial result following reset is invalid. Increase cfg.max_cycles for long transfers.
 
-Deferred scope — No CAN FD, re-synchronization, error confinement or retransmission. This is an unqualified source extension. Pin samples are available through monitor.samples. They do not constitute a protocol decoder or compliance evidence.
+The initial single-role scope is extended below. This is an unqualified source extension. Pin samples are available through monitor.samples. They do not constitute a protocol decoder or compliance evidence.
 
 
 ## Frame capture
 
 Set transaction.capture to 1. It takes priority over extended_mode. Start before SOF with a recessive bus. The receiver stays recessive and never acknowledges. Words hold bytes. Responses contain IDE at bit 30, RTR at bit 29 and identifier in bits 28:0, followed by DLC and the observed ACK slot.
+
+
+## Updated scope
+
+Active Classical CAN ACK, retries, remote replies and FD frame transmitter. Run fd_send on a separate idle bus with nominal_ticks and data_ticks sized in reference clocks per bit. The Classical CAN responder uses one reference tick per bit.
+
+FD receive, bit-level resynchronization, complete error states and bus-off recovery are pending. See [responder usage](responder.md).

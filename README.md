@@ -2,7 +2,7 @@
 
 **Development preview · NOT_RUN · no approved gates**
 
-Classical CAN base and extended identifiers, data and remote frames, DLC 0–8, CRC-15, stuffing, arbitration loss and ACK, Classical CAN receive with de-stuffing, CRC and delimiter checks. Deferred scope includes No CAN FD, re-synchronization, error confinement or retransmission.
+Classical CAN base and extended identifiers, data and remote frames, DLC 0–8, CRC-15, stuffing, arbitration loss and ACK, Classical CAN receive with de-stuffing, CRC and delimiter checks. See [current limits](spec/responder.md).
 
 [Draft contract](spec/can_vip_spec.md) · [Interface and transfer task](hdl/can_if.sv) · [Active example](examples/quickstart/can_quickstart.sv) · [Passive example](examples/passive/can_passive.sv)
 
@@ -22,3 +22,13 @@ The preview configuration documents the source interface. It has not been approv
 ## Frame capture
 
 Set transaction.capture to 1. It takes priority over extended_mode. Start before SOF with a recessive bus. The receiver stays recessive and never acknowledges. Words hold bytes. Responses contain IDE at bit 30, RTR at bit 29 and identifier in bits 28:0, followed by DLC and the observed ACK slot.
+
+
+## Responder extension
+
+Classical CAN acknowledging peer, filtered remote replies, retry budget, error counters and CAN FD transmit framing. [Integration and limitations](spec/responder.md). Verification deferred.
+
+
+Run fd_send on a separate idle bus with nominal_ticks and data_ticks sized in reference clocks per bit. The Classical CAN responder uses one reference tick per bit.
+
+**Current limits** — FD receive, bit-level resynchronization, complete error states and bus-off recovery are pending.
