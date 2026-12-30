@@ -33,3 +33,7 @@ Runtime qualification remains deferred.
 ## CAN FD source and bit-rate transitions
 
 See [timing, ownership and UVM example](serial_timing.md).
+
+## Fault confinement
+
+See [CAN fault confinement and recovery](confinement.md) for sampled error flags, retry timing, counter snapshots and can_fd_recover_seq.

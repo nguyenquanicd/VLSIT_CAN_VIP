@@ -73,3 +73,7 @@ See [timing, ownership and UVM example](spec/serial_timing.md).
 ## Arbitration handoff
 
 See [winner reception, ACK, retry and transmit completion](spec/arbitration.md).
+
+## Fault confinement
+
+See [CAN fault confinement and recovery](spec/confinement.md) for sampled error flags, retry timing, counter snapshots and can_fd_recover_seq.

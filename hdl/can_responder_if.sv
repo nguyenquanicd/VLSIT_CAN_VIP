@@ -55,7 +55,18 @@ interface can_responder_if  (
     if(tx_errors>=128 || rx_errors>=128) return ERROR_PASSIVE;
     return ERROR_ACTIVE;
   endfunction
+  bit sampling_fast;
+  real nominal_sample=0.8,data_sample=0.7;
+  bit fault_active,fault_tx,fault_ack;
+  int unsigned active_flags,passive_flags,flag_errors,long_dominant_events;
+  int unsigned recovery_groups,recovery_run;
+  longint unsigned recovery_samples;
   function automatic void record_event(input bit transmitter,success,arbitration_lost,ack_only);
+    // A fault that crosses the passive threshold still uses an active flag.
+    if(!success && !arbitration_lost) begin
+      fault_active=node_state()==ERROR_ACTIVE;
+      fault_tx=transmitter; fault_ack=ack_only;
+    end
     if(node_state()==BUS_OFF || arbitration_lost) return;
     if(transmitter) begin
       if(success) begin if(tx_errors) tx_errors--; end
@@ -72,30 +83,120 @@ interface can_responder_if  (
     if(nominal_ns>0 && data_ns>0) #(count*(fast?data_ns:nominal_ns));
     else repeat(count*ticks) link.tick();
   endtask
-  task automatic recover(input int unsigned nominal_ticks);
-    int groups,run;
-    groups=0; run=0; link.tx=1;
-    while(groups<128) begin
-      bit_wait(1,nominal_ticks,0);
-      run=rx===1?run+1:0;
-      if(run==11) begin groups++; run=0; end
+  // Resolve the bus at the nominal sample point, not at a drive edge.
+  task automatic nominal_bit(input int unsigned ticks,output logic observed);
+    int unsigned point;
+    if(nominal_ns>0 && data_ns>0) begin
+      #(nominal_ns*nominal_sample); observed=rx;
+      #(nominal_ns*(1.0-nominal_sample));
+    end else begin
+      if(!ticks || !sample_percent || sample_percent>=100) $fatal(1,"CAN nominal timing");
+      point=longint'(ticks)*sample_percent/100;
+      if(point) repeat(point) link.tick();
+      else #1ps;
+      observed=rx;
+      repeat(ticks-point) link.tick();
     end
-    tx_errors=0; rx_errors=0;
   endtask
-  task automatic error_flag(input int unsigned nominal_ticks);
+
+  task automatic recover_window(input int unsigned nominal_ticks,
+      input longint unsigned budget,output bit recovered);
+    logic observed;
+    recovered=0; recovery_groups=0; recovery_run=0; recovery_samples=0;
+    if(node_state()!=BUS_OFF || !nominal_ticks || rst_n!==1) return;
+    link.tx=1; sampling_fast=0;
+    while(recovery_groups<128 && (!budget || recovery_samples<budget)) begin
+      nominal_bit(nominal_ticks,observed);
+      if(rst_n!==1) return;
+      recovery_samples++;
+      recovery_run=observed===1?recovery_run+1:0;
+      if(recovery_run==11) begin recovery_groups++; recovery_run=0; end
+    end
+    if(recovery_groups==128) begin
+      tx_errors=0; rx_errors=0; recovered=1;
+    end
+  endtask
+  task automatic recover(input int unsigned nominal_ticks);
+    bit recovered;
+    recover_window(nominal_ticks,0,recovered);
+  endtask
+
+  function automatic void flag_penalty(input bit transmitter);
     if(node_state()==BUS_OFF) return;
-    link.tx=node_state()!=ERROR_ACTIVE;
-    bit_wait(6,nominal_ticks,0);
+    if(transmitter) tx_errors+=8;
+    else rx_errors+=8;
+  endfunction
+
+  bit interrupted_gap;
+  task automatic send_error_flag(input int unsigned nominal_ticks,
+      input bit active_flag,transmitter,ack_miss);
+    logic observed;
+    bit overwritten,flag_fault;
+    logic prior;
+    int consecutive;
+    int run,delimiter;
+    bit first_after;
+    interrupted_gap=0;
+    if(node_state()==BUS_OFF || rst_n!==1) return;
+    sampling_fast=0;
+    if(active_flag) active_flags++; else passive_flags++;
+    link.tx=!active_flag;
+    consecutive=0;
+    while(consecutive<6) begin
+      nominal_bit(nominal_ticks,observed);
+      if(rst_n!==1) begin link.tx=1; return; end
+      if(active_flag) consecutive++;
+      else if($isunknown(observed)) consecutive=0;
+      else consecutive=(prior===observed)?consecutive+1:1;
+      prior=observed;
+      if(observed===0) overwritten=1;
+      if(active_flag && observed!==0) flag_fault=1;
+    end
     link.tx=1;
-    if(nominal_ns>0 && data_ns>0) wait(rx===1);
-    else while(rx!==1) link.tick();
-    bit_wait(11,nominal_ticks,0);
-    if(node_state()==ERROR_PASSIVE) bit_wait(8,nominal_ticks,0);
+    if(flag_fault) begin flag_errors++; flag_penalty(transmitter); end
+    // Only a passive ACK miss with no dominant overwrite is exempt.
+    if(!active_flag && transmitter && ack_miss && overwritten) flag_penalty(1);
+    run=0; delimiter=0; first_after=1;
+    while(delimiter<8 && node_state()!=BUS_OFF) begin
+      nominal_bit(nominal_ticks,observed);
+      if(rst_n!==1) return;
+      if(observed===0) begin
+        if(first_after && !transmitter) flag_penalty(0);
+        run++; delimiter=0;
+        if(run%8==0) begin
+          long_dominant_events++; flag_penalty(transmitter);
+        end
+      end else begin
+        run=0;
+        delimiter=observed===1?delimiter+1:0;
+      end
+      first_after=0;
+    end
+    if(node_state()==BUS_OFF) return;
+    // A receiver must remain available to sample the next SOF.
+    if(transmitter) begin
+      repeat(node_state()==ERROR_PASSIVE?11:3) begin
+        nominal_bit(nominal_ticks,observed);
+        if(observed!==1 || rst_n!==1) begin interrupted_gap=1; return; end
+      end
+    end
   endtask
+
+  task automatic error_flag(input int unsigned nominal_ticks);
+    send_error_flag(nominal_ticks,node_state()==ERROR_ACTIVE,1,0);
+  endtask
+  bit retry_boundary;
+  realtime flag_finished;
+  task automatic report_fault(input int unsigned nominal_ticks);
+    send_error_flag(nominal_ticks,fault_active,fault_tx,fault_ack);
+    retry_boundary=fault_tx && !interrupted_gap && rst_n===1 && node_state()!=BUS_OFF;
+    flag_finished=$realtime;
+  endtask
+
   // Enter on a bit boundary and return at the next boundary.
 
-  real nominal_sample=0.8,data_sample=0.7;
-  bit sampling_fast;
+
+
   // BRS uses nominal timing up to its sample point and data timing
   // thereafter. The CRC delimiter makes the opposite transition.
   task automatic sample_fd(input int ticks,output logic v,
@@ -178,7 +279,7 @@ interface can_responder_if  (
     bit [3:0] dlc,sbc;
     bit [20:0] crc,poly;
     int width,stuffs,streak,rate_index,rate_index_coded,base_tail;
-    bit arbitration_slot[int];
+    bit arbitration_slot[int],arbitration_stuff[int];
     wire_prefix_t sampled;
     last_winner=null;
     ack=0; dlc=frame.count; arbitration_lost=0; tx_bit_error=0; lost_at=0;
@@ -196,7 +297,11 @@ interface can_responder_if  (
     foreach(frame.data[i]) for(int j=7;j>=0;j--) raw.push_back(frame.data[i][j]);
     streak=0; stuffs=0;
     foreach(raw[i]) begin
-      if(streak==5) begin prev=!prev; coded.push_back(prev); stuffs++; streak=1; end
+      if(streak==5) begin
+        prev=!prev;
+        if(i<=(ide?32:12) && prev) arbitration_stuff[coded.size()]=1;
+        coded.push_back(prev); stuffs++; streak=1;
+      end
       // A dominant level replacing a recessive stuff bit is a bit error.
       if(i>=1 && i<=(ide?32:12)) arbitration_slot[coded.size()]=1;
       if(i==rate_index) rate_index_coded=coded.size();
@@ -234,15 +339,17 @@ interface can_responder_if  (
         link.tx=1; lost_at=i;
         arbitration_lost=arbitration_slot.exists(i) && coded[i] && observed===0;
         tx_bit_error=!arbitration_lost;
-        record_event(1,0,arbitration_lost,0);
+        if(arbitration_stuff.exists(i) && observed===0) begin
+          fault_active=node_state()==ERROR_ACTIVE; fault_tx=1; fault_ack=0;
+        end else record_event(1,0,arbitration_lost,0);
         if(arbitration_lost && follow_winner) begin
           packet winner;
           decode_wire(nominal_ticks,data_ticks,ack_winner,winner,sampled);
           sampling_fast=0;
           if(!fd_source_running) notify_request(winner);
           last_winner=winner;
-          if(winner.code && auto_error_flags) error_flag(nominal_ticks);
-        end else if(tx_bit_error && auto_error_flags) error_flag(nominal_ticks);
+          if(winner.code && auto_error_flags) report_fault(nominal_ticks);
+        end else if(tx_bit_error && auto_error_flags) report_fault(nominal_ticks);
         return;
       end
     end
@@ -277,7 +384,7 @@ interface can_responder_if  (
       if($isunknown(observed)) begin fail_tx(base_tail+1,nominal_ticks); return; end
       if(observed!==0) begin
         record_event(1,0,0,1);
-        if(auto_error_flags) error_flag(nominal_ticks);
+        if(auto_error_flags) report_fault(nominal_ticks);
         else bit_wait(11,nominal_ticks,0);
         return;
       end
@@ -295,11 +402,15 @@ interface can_responder_if  (
     sampling_fast=0; link.tx=1;
     lost_at=position; tx_bit_error=1;
     record_event(1,0,0,0);
-    if(auto_error_flags) error_flag(nominal_ticks);
+    if(auto_error_flags) report_fault(nominal_ticks);
   endtask
 
   task automatic idle();
     link.idle(); link.ack_enabled=1; tx_errors=0; rx_errors=0;
+    recovery_samples=0; recovery_groups=0; recovery_run=0;
+    retry_boundary=0;
+    active_flags=0; passive_flags=0; flag_errors=0; long_dominant_events=0;
+    sampling_fast=0;
   endtask
 
   task automatic respond();
@@ -308,7 +419,7 @@ interface can_responder_if  (
     int unsigned rc;
     if(node_state()==BUS_OFF) begin recover(1); return; end
     link.capture_frame(data,info,rc);
-    if(rc!=0) begin record_event(0,0,0,0); if(auto_error_flags) error_flag(1); return; end
+    if(rc!=0) begin record_event(0,0,0,0); if(auto_error_flags) report_fault(1); return; end
     record_event(0,1,0,0);
     if(info.size()<2) return;
     q=new(); q.id=info[0][28:0]; q.meta=info[0]; q.count=info[1]; q.data=data;
@@ -427,10 +538,17 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
             frame.data.push_back(0); base=frame.data.size()-1;
             for(int j=0;j<8;j++) frame.data[base][7-j]=raw[i+j];
           end
-          sample_fd(period,v); if(v!==1) frame.code=4;
+          sample_fd(period,v); if(v!==1) begin
+            frame.code=4;
+            if(auto_error_flags) begin record_event(0,0,0,0); return; end
+          end
           if(acknowledge && frame.code==0) link.tx=0;
           sample_fd(period,v); frame.side.push_back(v); link.tx=1;
-          repeat(8) begin sample_fd(period,v); if(v!==1) frame.code=4; end
+          repeat(8) begin
+            sample_fd(period,v);
+            if(v!==1) frame.code=4;
+            if(auto_error_flags && frame.code) break;
+          end
           record_event(0,frame.code==0,0,0); return;
         end
         if(header && raw.size()==header-5) begin
@@ -459,7 +577,15 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
     end
     sbc[3:1]=stuffs[2:0]^(stuffs[2:0]>>1); sbc[0]=^sbc[3:1];
     for(int i=0;i<width+4;i++) begin
-      if(i%4==0) begin sample_fd(period,v); if(v!==!prior) frame.code=3; end
+      if(i%4==0) begin
+        sample_fd(period,v);
+        if(v!==!prior) begin
+          frame.code=3;
+          if(auto_error_flags) begin
+            sampling_fast=0; record_event(0,0,0,0); return;
+          end
+        end
+      end
       sample_fd(period,v); prior=v;
       if(i<4) begin
         if(v!==sbc[3-i]) frame.code=5;
@@ -469,10 +595,17 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
     if(sampling_fast) sample_fd(data_ticks,v,0,nominal_ticks);
     else sample_fd(nominal_ticks,v);
     sampling_fast=0;
-    if(v!==1) frame.code=4;
+    if(v!==1) begin
+      frame.code=4;
+      if(auto_error_flags) begin record_event(0,0,0,0); return; end
+    end
     if(acknowledge && frame.code==0) link.tx=0;
     sample_fd(nominal_ticks,v); frame.side.push_back(v); link.tx=1;
-    repeat(8) begin sample_fd(nominal_ticks,v); if(v!==1) frame.code=4; end
+    repeat(8) begin
+      sample_fd(nominal_ticks,v);
+      if(v!==1) frame.code=4;
+      if(auto_error_flags && frame.code) break;
+    end
     record_event(0,frame.code==0,0,0);
   endtask
 // Integrations can report error exceptions that a pin sample alone cannot classify.
@@ -497,7 +630,7 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
       if(node_state()==BUS_OFF) recover(nominal_ticks);
       fd_receive(nominal_ticks,data_ticks,1,f);
       notify_request(f);
-      if(auto_error_flags && f.code) error_flag(nominal_ticks);
+      if(auto_error_flags && f.code) report_fault(nominal_ticks);
     end
   endtask
 task automatic fd_retry(input packet frame,input bit ide,brs,
@@ -513,11 +646,16 @@ task automatic fd_retry(input packet frame,input bit ide,brs,
       // Count only intermission before re-entering arbitration.
       required=after_winner?3:(node_state()==ERROR_PASSIVE?19:11);
       if(node_state()==BUS_OFF) begin result=4; return; end
+      // report_fault has already observed the delimiter and completed
+      // transmitter intermission and any required suspend interval.
+      if(retry_boundary && flag_finished==$realtime && rx===1) required=0;
+      retry_boundary=0;
       recessive=0;
-      repeat(idle_limit) begin
-        bit_wait(1,nominal_ticks,0);
-        recessive=rx===1?recessive+1:0;
-        if(rx!==1 && required==3) required=11;
+      repeat(required?idle_limit:0) begin
+        logic bus_sample;
+        nominal_bit(nominal_ticks,bus_sample);
+        recessive=bus_sample===1?recessive+1:0;
+        if(bus_sample!==1 && required==3) required=11;
         if(recessive>=required) break;
       end
       if(recessive<required) begin result=5; return; end

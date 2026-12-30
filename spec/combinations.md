@@ -28,3 +28,7 @@ See the [peer and monitor API](peer_modes.md). Runtime qualification is deferred
 ## Arbitration handoff
 
 See [winner reception, ACK, retry and transmit completion](arbitration.md).
+
+## Fault confinement
+
+See [CAN fault confinement and recovery](confinement.md) for sampled error flags, retry timing, counter snapshots and can_fd_recover_seq.

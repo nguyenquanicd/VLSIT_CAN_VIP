@@ -2,7 +2,7 @@
 
 Connect tx through a dominant-low resolved bus back to rx. Run a single driver on each node. With follow_winner enabled, fd_send releases the line at loss and feeds the already sampled wire prefix, including the dominant bit that won arbitration, into the mixed Classical CAN and CAN FD decoder. The decoder resumes sampling at the next bit boundary without waiting for another SOF. It uses the winner's IDE, FDF, BRS and DLC to determine layout, rate and CRC.
 
-A loss requires a recessive arbitration bit read back dominant. A mismatch on a dynamic stuff bit is a bit error. Arbitration loss leaves the transmit error counter unchanged. Reception of the winner updates the receive counter. Set ack_winner to zero to withhold the local ACK. This option does not suppress independently enabled automatic error flags.
+A loss requires a recessive arbitration bit read back dominant. A mismatch on a dynamic stuff bit is a bit error. The recessive arbitration stuff exception suppresses the normal TEC increment. Arbitration loss leaves the transmit error counter unchanged. Reception of the winner updates the receive counter. Set ack_winner to zero to withhold the local ACK. This option does not suppress independently enabled automatic error flags.
 
 ## UVM
 
@@ -38,3 +38,7 @@ Following a successful decode, fd_retry counts three recessive intermission bits
 The transmitter compares fixed stuff bits, the stuff count field and CRC against the resolved bus. It samples the CRC delimiter, ACK slot, ACK delimiter and EOF. An ACK alone cannot complete a transmission. A mismatch reports BIT_ERROR with the stuffed wire index in lost_at. NO_ACK reports a recessive ACK slot. Enable auto_error_flags to emit flags on errors. A clock or bus that stops needs an external timeout.
 
 Functional qualification remains deferred.
+
+## Fault confinement
+
+See [CAN fault confinement and recovery](confinement.md) for sampled error flags, retry timing, counter snapshots and can_fd_recover_seq.

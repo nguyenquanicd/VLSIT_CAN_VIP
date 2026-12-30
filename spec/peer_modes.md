@@ -23,3 +23,7 @@ Design reference — Bosch CAN 2.0 and ISO CAN FD frame profile. Runtime qualifi
 ## Arbitration handoff
 
 See [winner reception, ACK, retry and transmit completion](arbitration.md).
+
+## Fault confinement
+
+See [CAN fault confinement and recovery](confinement.md) for sampled error flags, retry timing, counter snapshots and can_fd_recover_seq.
