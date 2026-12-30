@@ -19,3 +19,7 @@ See [combined transfers](combinations.md), [advanced modes](modes.md), [profile 
 ## Status
 
 Design reference — Bosch CAN 2.0 and ISO CAN FD frame profile. Runtime qualification is NOT_RUN. Stimulus policies cannot serve as independent RTL DUTs.
+
+## Arbitration handoff
+
+See [winner reception, ACK, retry and transmit completion](arbitration.md).

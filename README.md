@@ -77,3 +77,7 @@ See [multi-step UVM operations](spec/services.md) for command fields and an exam
 ## CAN FD source and bit-rate transitions
 
 See [timing, ownership and UVM example](spec/serial_timing.md).
+
+## Arbitration handoff
+
+See [winner reception, ACK, retry and transmit completion](spec/arbitration.md).

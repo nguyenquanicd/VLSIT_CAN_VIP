@@ -29,3 +29,7 @@ See the [combined mode API](combinations.md). Runtime qualification is deferred.
 ## CAN FD arbitration loss, bit-error reporting and retry
 
 See the [peer and monitor API](peer_modes.md). Runtime qualification is deferred.
+
+## Arbitration handoff
+
+See [winner reception, ACK, retry and transmit completion](arbitration.md).

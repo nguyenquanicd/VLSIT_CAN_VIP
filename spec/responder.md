@@ -80,3 +80,7 @@ Each observation is a packet snapshot with a monotonically increasing ticket and
 ## CAN FD source and bit-rate transitions
 
 See [timing, ownership and UVM example](serial_timing.md).
+
+## Arbitration handoff
+
+See [winner reception, ACK, retry and transmit completion](arbitration.md).

@@ -24,3 +24,7 @@ Design reference — Bosch CAN 2.0 and ISO CAN FD frame profile. Runtime qualifi
 ## CAN FD arbitration loss, bit-error reporting and retry
 
 See the [peer and monitor API](peer_modes.md). Runtime qualification is deferred.
+
+## Arbitration handoff
+
+See [winner reception, ACK, retry and transmit completion](arbitration.md).

@@ -69,3 +69,7 @@ See [response policy and reset behavior](spec/responder.md).
 ## CAN FD source and bit-rate transitions
 
 See [timing, ownership and UVM example](spec/serial_timing.md).
+
+## Arbitration handoff
+
+See [winner reception, ACK, retry and transmit completion](spec/arbitration.md).

@@ -166,13 +166,21 @@ interface can_responder_if  (
     endcase
   endfunction
   bit arbitration_lost,tx_bit_error;
+  bit follow_winner=0,ack_winner=1,fd_source_running=0;
+  packet last_winner;
+  // A prefix ends exactly at the arbitration loss sample. Its bits have
+  // already consumed bus time, including dynamic stuff bits.
+  typedef bit wire_prefix_t[$];
   int unsigned lost_at;
   task automatic fd_send(input packet frame,input bit ide,brs,esi,
                          input int unsigned nominal_ticks,data_ticks,output bit ack);
     bit raw[$],coded[$],prev,feedback;
     bit [3:0] dlc,sbc;
     bit [20:0] crc,poly;
-    int width,stuffs,streak,rate_index,rate_index_coded,arbitration_end;
+    int width,stuffs,streak,rate_index,rate_index_coded,base_tail;
+    bit arbitration_slot[int];
+    wire_prefix_t sampled;
+    last_winner=null;
     ack=0; dlc=frame.count; arbitration_lost=0; tx_bit_error=0; lost_at=0;
     if(tx_errors>=256 || frame.id>(ide?29'h1fffffff:11'h7ff) || frame.count>15 || frame.data.size()!=fd_length(dlc) || !nominal_ticks || !data_ticks) return;
     raw.push_back(0);
@@ -189,7 +197,8 @@ interface can_responder_if  (
     streak=0; stuffs=0;
     foreach(raw[i]) begin
       if(streak==5) begin prev=!prev; coded.push_back(prev); stuffs++; streak=1; end
-      if(i==(ide?33:14)) arbitration_end=coded.size();
+      // A dominant level replacing a recessive stuff bit is a bit error.
+      if(i>=1 && i<=(ide?32:12)) arbitration_slot[coded.size()]=1;
       if(i==rate_index) rate_index_coded=coded.size();
       coded.push_back(raw[i]); streak=raw[i]==prev?streak+1:1; prev=raw[i];
     end
@@ -220,34 +229,73 @@ interface can_responder_if  (
         if(brs && i==rate_index_coded) repeat(data_ticks-data_ticks*sample_percent/100) link.tick();
         else repeat(ticks-point) link.tick();
       end
+      if(follow_winner && i<rate_index_coded) sampled.push_back(observed);
       if(observed!==coded[i]) begin
         link.tx=1; lost_at=i;
-        arbitration_lost=i<arbitration_end && coded[i] && observed===0;
+        arbitration_lost=arbitration_slot.exists(i) && coded[i] && observed===0;
         tx_bit_error=!arbitration_lost;
         record_event(1,0,arbitration_lost,0);
-        if(tx_bit_error && auto_error_flags) error_flag(nominal_ticks);
+        if(arbitration_lost && follow_winner) begin
+          packet winner;
+          decode_wire(nominal_ticks,data_ticks,ack_winner,winner,sampled);
+          sampling_fast=0;
+          if(!fd_source_running) notify_request(winner);
+          last_winner=winner;
+          if(winner.code && auto_error_flags) error_flag(nominal_ticks);
+        end else if(tx_bit_error && auto_error_flags) error_flag(nominal_ticks);
         return;
       end
     end
-    for(int i=0;i<width+4;i++) begin
-      if(i%4==0) begin link.tx=!link.tx; bit_wait(1,brs?data_ticks:nominal_ticks,brs); end
-      link.tx=i<4?sbc[3-i]:crc[width+3-i];
-      bit_wait(1,brs?data_ticks:nominal_ticks,brs);
+    begin
+      logic observed;
+      bit expected;
+      int ticks;
+      ticks=brs?data_ticks:nominal_ticks;
+      sampling_fast=brs;
+      for(int i=0;i<width+4;i++) begin
+        if(i%4==0) begin
+          expected=!link.tx; link.tx=expected;
+          sample_fd(ticks,observed);
+          if(observed!==expected) begin
+            fail_tx(coded.size()+i+i/4,nominal_ticks); return;
+          end
+        end
+        expected=i<4?sbc[3-i]:crc[width+3-i];
+        link.tx=expected;
+        sample_fd(ticks,observed);
+        if(observed!==expected) begin
+          fail_tx(coded.size()+i+i/4+1,nominal_ticks); return;
+        end
+      end
+      // Number of transmitted bits before the CRC delimiter.
+      base_tail=coded.size()+width+4+(width+7)/4;
+      link.tx=1;
+      sample_fd(ticks,observed,0,brs?nominal_ticks:0);
+      sampling_fast=0;
+      if(observed!==1) begin fail_tx(base_tail,nominal_ticks); return; end
+      sample_fd(nominal_ticks,observed);
+      if($isunknown(observed)) begin fail_tx(base_tail+1,nominal_ticks); return; end
+      if(observed!==0) begin
+        record_event(1,0,0,1);
+        if(auto_error_flags) error_flag(nominal_ticks);
+        else bit_wait(11,nominal_ticks,0);
+        return;
+      end
+      // The ACK delimiter and seven EOF bits must be recessive.
+      for(int i=0;i<8;i++) begin
+        sample_fd(nominal_ticks,observed);
+        if(observed!==1) begin fail_tx(base_tail+2+i,nominal_ticks); return; end
+      end
+      ack=1; record_event(1,1,0,0);
+      bit_wait(3,nominal_ticks,0);
     end
-    link.tx=1;
-    if(!brs) bit_wait(1,nominal_ticks,0);
-    else if(nominal_ns>0 && data_ns>0) begin
-      #(data_ns*data_sample); #(nominal_ns*(1.0-nominal_sample));
-    end else repeat(data_ticks*sample_percent/100+nominal_ticks-nominal_ticks*sample_percent/100) link.tick();
-    if(nominal_ns>0 && data_ns>0) begin
-      #(nominal_ns*nominal_sample); ack=rx===0; #(nominal_ns*(1.0-nominal_sample));
-    end else begin
-      int point;
-      point=nominal_ticks*sample_percent/100;
-      if(!point) #1ps;
-      repeat(point) link.tick(); ack=rx===0; repeat(nominal_ticks-point) link.tick();
-    end record_event(1,ack,0,!ack);
-    bit_wait(11,nominal_ticks,0);
+  endtask
+
+  task automatic fail_tx(input int unsigned position,nominal_ticks);
+    sampling_fast=0; link.tx=1;
+    lost_at=position; tx_bit_error=1;
+    record_event(1,0,0,0);
+    if(auto_error_flags) error_flag(nominal_ticks);
   endtask
 
   task automatic idle();
@@ -280,7 +328,7 @@ interface can_responder_if  (
     end
   endtask
 
-  bit fd_source_running=0;
+
   task automatic release_tx();
     link.idle();
   endtask
@@ -311,6 +359,13 @@ interface can_responder_if  (
   endtask
 task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit acknowledge,
       output packet frame);
+    wire_prefix_t empty_prefix;
+    decode_wire(nominal_ticks,data_ticks,acknowledge,frame,empty_prefix);
+  endtask
+
+  task automatic decode_wire(input int unsigned nominal_ticks,data_ticks,input bit acknowledge,
+      output packet frame,input wire_prefix_t prefix);
+    int cursor;
     bit raw[$],coded[$],prior,ide,fast,fb;
     logic v;
     bit [3:0] sbc;
@@ -319,15 +374,20 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
     frame=new(); link.tx=1;
     if(!nominal_ticks || !data_ticks || node_state()==BUS_OFF) begin frame.code=1; return; end
     sampling_fast=0;
-    if(nominal_ns>0 && data_ns>0) begin
-      wait(rx===1); wait(rx===0);
-    end else begin
-      while(rx!==1) link.tick();
-      while(rx!==0) link.tick();
+    cursor=0;
+    if(!prefix.size()) begin
+      if(nominal_ns>0 && data_ns>0) begin
+        wait(rx===1); wait(rx===0);
+      end else begin
+        while(rx!==1) link.tick();
+        while(rx!==0) link.tick();
+      end
     end
     period=nominal_ticks; streak=0; stuffs=0; n=0; header=0;
     forever begin
-      if(header && raw.size()==header-6 && streak!=5) sample_fd(period,v,1,data_ticks);
+      if(cursor<prefix.size()) begin
+        v=prefix[cursor]; cursor++;
+      end else if(header && raw.size()==header-6 && streak!=5) sample_fd(period,v,1,data_ticks);
       else sample_fd(period,v);
       if($isunknown(v)) begin frame.code=2; record_event(0,0,0,0); return; end
       coded.push_back(v);
@@ -441,23 +501,29 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
     end
   endtask
 task automatic fd_retry(input packet frame,input bit ide,brs,
-      input int unsigned nominal_ticks,data_ticks,idle_limit,output int unsigned result);
+      input int unsigned nominal_ticks,data_ticks,idle_limit,output int unsigned result,
+      input bit after_winner=0);
     bit ack;
     result=1;
     if(!idle_limit || !nominal_ticks || !data_ticks || frame.count>15 ||
        frame.data.size()!=fd_length(frame.count) || frame.id>(ide?'h1fffffff:'h7ff)) return;
     for(int i=0;i<=retry_limit;i++) begin
-      int recessive;
+      int recessive,required;
+      // A decoded winner has already supplied its ACK delimiter and EOF.
+      // Count only intermission before re-entering arbitration.
+      required=after_winner?3:(node_state()==ERROR_PASSIVE?19:11);
       if(node_state()==BUS_OFF) begin result=4; return; end
       recessive=0;
       repeat(idle_limit) begin
         bit_wait(1,nominal_ticks,0);
         recessive=rx===1?recessive+1:0;
-        if(recessive>=(node_state()==ERROR_PASSIVE?19:11)) break;
+        if(rx!==1 && required==3) required=11;
+        if(recessive>=required) break;
       end
-      if(recessive<(node_state()==ERROR_PASSIVE?19:11)) begin result=5; return; end
+      if(recessive<required) begin result=5; return; end
       fd_send(frame,ide,brs,node_state()==ERROR_PASSIVE,nominal_ticks,data_ticks,ack);
       if(ack) begin result=0; return; end
+      after_winner=arbitration_lost && last_winner!=null && last_winner.code==0;
       result=arbitration_lost?3:tx_bit_error?6:2;
     end
   endtask
