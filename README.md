@@ -52,3 +52,8 @@ See the [advanced mode API and configuration](spec/modes.md). Runtime qualificat
 ## CAN FD real-time transmit, SJW, error flags and recovery
 
 See the [combined mode API](spec/combinations.md). Runtime qualification is deferred.
+
+
+## CAN FD arbitration loss, bit-error reporting and retry
+
+See the [peer and monitor API](spec/peer_modes.md). Runtime qualification is deferred.

@@ -145,13 +145,15 @@ interface can_responder_if  (
       13:return 32; 14:return 48; 15:return 64; default:return dlc;
     endcase
   endfunction
+  bit arbitration_lost,tx_bit_error;
+  int unsigned lost_at;
   task automatic fd_send(input packet frame,input bit ide,brs,esi,
                          input int unsigned nominal_ticks,data_ticks,output bit ack);
     bit raw[$],coded[$],prev,feedback;
     bit [3:0] dlc,sbc;
     bit [20:0] crc,poly;
-    int width,stuffs,streak,rate_index,rate_index_coded;
-    ack=0; dlc=frame.count;
+    int width,stuffs,streak,rate_index,rate_index_coded,arbitration_end;
+    ack=0; dlc=frame.count; arbitration_lost=0; tx_bit_error=0; lost_at=0;
     if(tx_errors>=256 || frame.count>15 || frame.data.size()!=fd_length(dlc) || !nominal_ticks || !data_ticks) return;
     raw.push_back(0);
     for(int j=10;j>=0;j--) raw.push_back(frame.id[j+(ide?18:0)]);
@@ -167,6 +169,7 @@ interface can_responder_if  (
     streak=0; stuffs=0;
     foreach(raw[i]) begin
       if(streak==5) begin prev=!prev; coded.push_back(prev); stuffs++; streak=1; end
+      if(i==(ide?33:14)) arbitration_end=coded.size();
       if(i==rate_index) rate_index_coded=coded.size();
       coded.push_back(raw[i]); streak=raw[i]==prev?streak+1:1; prev=raw[i];
     end
@@ -179,7 +182,28 @@ interface can_responder_if  (
       crc<<=1; if(feedback) crc^=poly;
     end
     foreach(coded[i]) begin
-      link.tx=coded[i]; bit_wait(1,(brs && i>=rate_index_coded)?data_ticks:nominal_ticks,brs && i>=rate_index_coded);
+      logic observed;
+      bit fast;
+      fast=brs && i>=rate_index_coded;
+      link.tx=coded[i];
+      if(nominal_ns>0 && data_ns>0) begin
+        realtime duration,point;
+        duration=fast?data_ns:nominal_ns; point=duration*(fast?data_sample:nominal_sample);
+        #(point); observed=rx; #(duration-point);
+      end else begin
+        int ticks,point;
+        ticks=fast?data_ticks:nominal_ticks; point=ticks*sample_percent/100;
+        if(!point) #1ps;
+        repeat(point) link.tick(); observed=rx; repeat(ticks-point) link.tick();
+      end
+      if(observed!==coded[i]) begin
+        link.tx=1; lost_at=i;
+        arbitration_lost=i<arbitration_end && coded[i] && observed===0;
+        tx_bit_error=!arbitration_lost;
+        record_event(1,0,arbitration_lost,0);
+        if(tx_bit_error && auto_error_flags) error_flag(nominal_ticks);
+        return;
+      end
     end
     for(int i=0;i<width+4;i++) begin
       if(i%4==0) begin link.tx=!link.tx; bit_wait(1,brs?data_ticks:nominal_ticks,brs); end
@@ -366,6 +390,27 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
       fd_receive(nominal_ticks,data_ticks,1,f);
       requests.put(f);
       if(auto_error_flags && f.code) error_flag(nominal_ticks);
+    end
+  endtask
+task automatic fd_retry(input packet frame,input bit ide,brs,
+      input int unsigned nominal_ticks,data_ticks,idle_limit,output int unsigned result);
+    bit ack;
+    result=1;
+    if(!idle_limit || !nominal_ticks || !data_ticks || frame.count>15 ||
+       frame.data.size()!=fd_length(frame.count) || frame.id>(ide?'h1fffffff:'h7ff)) return;
+    for(int i=0;i<=retry_limit;i++) begin
+      int recessive;
+      if(node_state()==BUS_OFF) begin result=4; return; end
+      recessive=0;
+      repeat(idle_limit) begin
+        bit_wait(1,nominal_ticks,0);
+        recessive=rx===1?recessive+1:0;
+        if(recessive>=(node_state()==ERROR_PASSIVE?19:11)) break;
+      end
+      if(recessive<(node_state()==ERROR_PASSIVE?19:11)) begin result=5; return; end
+      fd_send(frame,ide,brs,node_state()==ERROR_PASSIVE,nominal_ticks,data_ticks,ack);
+      if(ack) begin result=0; return; end
+      result=arbitration_lost?3:tx_bit_error?6:2;
     end
   endtask
 endinterface

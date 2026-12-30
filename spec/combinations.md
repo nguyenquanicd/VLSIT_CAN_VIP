@@ -19,3 +19,8 @@ See [advanced modes](modes.md), [profile API](profiles.md), [earlier extensions]
 ## Status
 
 Design reference — Bosch CAN 2.0 and ISO CAN FD frame profile. Runtime qualification is NOT_RUN. Stimulus policies cannot serve as independent RTL DUTs.
+
+
+## CAN FD arbitration loss, bit-error reporting and retry
+
+See the [peer and monitor API](peer_modes.md). Runtime qualification is deferred.
