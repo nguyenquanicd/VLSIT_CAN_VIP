@@ -57,3 +57,10 @@ See [multi-step UVM operations](spec/services.md) for command fields and an exam
 The decoder computes CRC15 from the destuffed classic body. For FD it includes the dynamically stuffed body and transmitted stuff count in CRC17 or CRC21. It checks the Gray-coded count and parity independently. Inspect malformed and reason before using a packet.
 
 Runtime qualification remains deferred.
+
+
+## Filtered remote replies and mixed FD receive
+
+In classic mode only filtered remote requests open tickets. Supply the DLC number of bytes. Alternatively select mixed_fd_rx before serve and set rx_nominal_ticks and rx_data_ticks above zero. This runs the mixed classic and FD receive loop under the responder reset guard. It publishes observations without opening tickets. Do not start another fd_run on the same bus.
+
+See [response policy and reset behavior](spec/responder.md).

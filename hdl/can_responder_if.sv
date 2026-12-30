@@ -2,6 +2,9 @@
 package can_responder_pkg;
   timeunit 1ns; timeprecision 1ps;
   class packet;
+    longint unsigned ticket;
+    int unsigned epoch;
+    bit needs_reply;
     bit [63:0] address;
     bit [31:0] id,meta,code;
     bit write;
@@ -29,7 +32,11 @@ interface can_responder_if  (
   mailbox #(packet) replies=new();
   bit blocking_reply=0;
   bit running=0;
+  bit flush_on_reset=0;
   int unsigned reset_epoch=0;
+  bit ticket_mode=0;
+  event answer_available;
+  packet issued[longint unsigned],answers[longint unsigned];
   task automatic next_reply(output packet p);
     if(blocking_reply) replies.get(p);
     else if(!replies.try_get(p)) p=new();
@@ -235,9 +242,11 @@ interface can_responder_if  (
     record_event(0,1,0,0);
     if(info.size()<2) return;
     q=new(); q.id=info[0][28:0]; q.meta=info[0]; q.count=info[1]; q.data=data;
-    requests.put(q);
-    if(info[0][29] && ((q.id & filter_mask)==(filter_id & filter_mask))) begin
-      next_reply(r);
+    if(!(info[0][29] && ((q.id & filter_mask)==(filter_id & filter_mask)))) begin
+      notify_request(q); return;
+    end
+    begin
+      request_reply(q,r);
       if(r.data.size()!=q.count || tx_errors>=256) return;
       repeat(r.delay_cycles) link.tick();
       for(int i=0;i<=retry_limit;i++) begin
@@ -249,6 +258,8 @@ interface can_responder_if  (
     end
   endtask
 
+  bit mixed_fd_rx=0;
+  int unsigned rx_nominal_ticks=1,rx_data_ticks=1;
   task automatic serve();
     if(running) $fatal(1,"Responder already active");
     running=1;
@@ -256,12 +267,19 @@ interface can_responder_if  (
     forever begin
       wait(rst_n===1);
       fork
-        begin forever respond(); end
+        begin
+          if(mixed_fd_rx) begin
+            if(!rx_nominal_ticks || !rx_data_ticks) $fatal(1,"Invalid CAN sample periods");
+            fd_run(rx_nominal_ticks,rx_data_ticks);
+          end else forever respond();
+        end
         wait(rst_n!==1);
       join_any
       disable fork;
       idle();
       reset_epoch++;
+      issued.delete(); answers.delete();
+      if(flush_on_reset) discard_queued();
     end
   endtask
 task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit acknowledge,
@@ -388,7 +406,7 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
     forever begin
       if(node_state()==BUS_OFF) recover(nominal_ticks);
       fd_receive(nominal_ticks,data_ticks,1,f);
-      requests.put(f);
+      notify_request(f);
       if(auto_error_flags && f.code) error_flag(nominal_ticks);
     end
   endtask
@@ -412,5 +430,46 @@ task automatic fd_retry(input packet frame,input bit ide,brs,
       if(ack) begin result=0; return; end
       result=arbitration_lost?3:tx_bit_error?6:2;
     end
+  endtask
+
+  longint unsigned last_ticket=0;
+  task automatic notify_request(input packet q,input bit reactive=0);
+    packet snapshot;
+    last_ticket++;
+    q.ticket=last_ticket; q.epoch=reset_epoch;
+    q.needs_reply=reactive;
+    snapshot=new q;
+    if(reactive) issued[q.ticket]=snapshot;
+    requests.put(snapshot);
+  endtask
+  function automatic void discard_queued();
+    packet old;
+    while(requests.try_get(old)) begin end
+    while(replies.try_get(old)) begin end
+
+  endfunction
+
+  // Accept only the actual published handle from this interface and epoch.
+  function automatic bit reply_to(input packet request,response);
+    packet snapshot;
+    longint unsigned key;
+    if(request==null || response==null || rst_n!==1 || !ticket_mode) return 0;
+    key=request.ticket;
+    if(!request.needs_reply || request.epoch!=reset_epoch || !issued.exists(key) ||
+       issued[key]!=request || answers.exists(key)) return 0;
+    snapshot=new response;
+    answers[key]=snapshot;
+    issued.delete(key);
+    ->answer_available;
+
+    return 1;
+  endfunction
+
+  task automatic request_reply(input packet q,output packet r);
+    notify_request(q,ticket_mode);
+    if(!ticket_mode) begin next_reply(r); return; end
+    while(!answers.exists(q.ticket)) @answer_available;
+    r=answers[q.ticket];
+    answers.delete(q.ticket);
   endtask
 endinterface
