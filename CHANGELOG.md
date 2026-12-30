@@ -50,3 +50,10 @@ See [sequence classes and monitor coverage](spec/stimulus.md). Runtime qualifica
 ## Sequenced operations
 
 See [multi-step UVM operations](spec/services.md) for command fields and an example.
+
+
+## Classic and FD frame integrity
+
+The decoder computes CRC15 from the destuffed classic body. For FD it includes the dynamically stuffed body and transmitted stuff count in CRC17 or CRC21. It checks the Gray-coded count and parity independently. Inspect malformed and reason before using a packet.
+
+Runtime qualification remains deferred.

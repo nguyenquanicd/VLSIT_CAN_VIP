@@ -58,5 +58,6 @@
   "service_sequences": [
     "can_retry_frame_seq",
     "can_chain_seq"
-  ]
+  ],
+  "monitor_extension": "Classic and FD frame integrity"
 }

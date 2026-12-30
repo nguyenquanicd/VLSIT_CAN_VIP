@@ -33,3 +33,8 @@ See [target behavior](peer_modes.md), [combined transfers](combinations.md), [ad
 ## Status
 
 Design reference — Bosch CAN 2.0 and ISO CAN FD frame profile. Runtime qualification is NOT_RUN. Stimulus policies cannot serve as independent RTL DUTs.
+
+
+## Classic and FD frame integrity
+
+The decoder computes CRC15 from the destuffed classic body. For FD it includes the dynamically stuffed body and transmitted stuff count in CRC17 or CRC21. It checks the Gray-coded count and parity independently. Inspect malformed and reason before using a packet.

@@ -202,6 +202,36 @@ class can_monitor extends uvm_monitor;
       13:return 32; 14:return 48; 15:return 64; default:return code;
     endcase
   endfunction
+  bit wire_body[$];
+  function void check_integrity();
+    bit [20:0] residue,poly;
+    bit feedback;
+    bit [3:0] sbc;
+    if(frame.fd) begin
+      poly=crc_width==17?21'h1685b:21'h102899;
+      residue=1<<(crc_width-1);
+      sbc[3:1]=frame.stuff_count[2:0]^(frame.stuff_count[2:0]>>1);
+      sbc[0]=^sbc[3:1];
+      if(sbc!==frame.stuff_code) begin
+        frame.malformed=1; frame.reason="stuff count or parity";
+      end
+      for(int j=0;j<wire_body.size()+4;j++) begin
+        feedback=residue[crc_width-1] ^
+          (j<wire_body.size()?wire_body[j]:frame.stuff_code[wire_body.size()+3-j]);
+        residue<<=1;
+        if(feedback) residue^=poly;
+      end
+      if(crc_width==17) residue[20:17]=0;
+    end else begin
+      residue=0;
+      for(int j=0;j<body_end;j++) begin
+        feedback=residue[14]^raw[j];
+        residue=(residue<<1)&21'h7fff;
+        if(feedback) residue^=21'h4599;
+      end
+    end
+    if(frame.crc!==residue) begin frame.malformed=1; frame.reason="CRC mismatch"; end
+  endfunction
   function void take_bit(logic v);
     int index;
     if($isunknown(v)) begin terminate_partial(0); idle_run=0; return; end
@@ -209,6 +239,7 @@ class can_monitor extends uvm_monitor;
       if(tail==2) frame.acknowledged=!v;
       else if(!v) frame.malformed=1;
       if(tail==10) begin
+        check_integrity();
         publish(frame); frame=null; idle_run=0;
       end else tail++;
       return;
@@ -224,6 +255,7 @@ class can_monitor extends uvm_monitor;
       end
       previous_bit=v; crc_bits++; return;
     end
+    wire_body.push_back(v);
     if(run==5) begin
       if(v==previous_bit) begin terminate_partial(0); idle_run=0; return; end
       previous_bit=v; run=1; frame.stuff_count++;
@@ -273,7 +305,7 @@ class can_monitor extends uvm_monitor;
       frame=begin_transfer("can_frame");
       frame.fd=0; frame.brs=0; frame.esi=0; frame.remote_frame=0; frame.identifier=0; frame.crc=0;
       frame.stuff_code=0; frame.stuff_count=0;
-      period=cfg.nominal_ticks; remaining=period; raw.delete(); run=0;
+      period=cfg.nominal_ticks; remaining=period; raw.delete(); wire_body.delete(); run=0;
       header=0; tail=0; crc_bits=0; body_end=0; expect_final_stuff=0;
     end
     previous=level;
