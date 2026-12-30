@@ -1,4 +1,4 @@
-module can_checker(
+interface can_checker(
   input logic clk,
   input logic rst_n,
   input logic tx,
@@ -9,4 +9,4 @@ module can_checker(
     !$isunknown(tx)) else $error(can_chk_pkg::CHECK_ID);
   c_can_activity: cover property (@(posedge clk) disable iff (rst_n!==1'b1)
     !tx || !rx || $changed(tx));
-endmodule
+endinterface
