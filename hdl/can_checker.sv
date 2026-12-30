@@ -1,0 +1,12 @@
+module can_checker(
+  input logic clk,
+  input logic rst_n,
+  input logic tx,
+  input logic rx
+);
+  timeunit 1ns; timeprecision 1ps;
+  a_can_001: assert property (@(posedge clk) disable iff (rst_n!==1'b1)
+    !$isunknown(tx)) else $error(can_chk_pkg::CHECK_ID);
+  c_can_activity: cover property (@(posedge clk) disable iff (rst_n!==1'b1)
+    !tx || !rx || $changed(tx));
+endmodule

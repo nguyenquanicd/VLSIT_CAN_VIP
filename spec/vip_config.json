@@ -1,0 +1,21 @@
+{
+  "id": "008",
+  "tag": "can",
+  "protocol": "CAN",
+  "scope": "Classical CAN base data frame, 11-bit ID, DLC 1, CRC-15, stuffing and ACK sample",
+  "deferred": "Arbitration recovery, error frames, variable DLC, extended ID and FD",
+  "outputs": {
+    "tx": 1
+  },
+  "inputs": {
+    "rx": 1
+  },
+  "request": {
+    "identifier": 11,
+    "data": 8
+  },
+  "qualification": "NOT_RUN",
+  "approved_gates": [],
+  "schema": "vlsit_preview/1",
+  "status": "UNQUALIFIED"
+}

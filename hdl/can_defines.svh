@@ -1,0 +1,4 @@
+`ifndef CAN_VIP_DEFINES_SVH
+`define CAN_VIP_DEFINES_SVH
+`define CAN_VIP_CHECK_ID "CAN_001"
+`endif
