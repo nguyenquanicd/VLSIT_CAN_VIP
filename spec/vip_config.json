@@ -35,5 +35,24 @@
   "peer_features": "CAN FD arbitration loss, bit-error reporting and retry",
   "peer_constraints": "Feed the resolved bus back to rx. Only one transmit or receive service may own the node driver at a time.",
   "decoder": "Classical and FD frame extraction",
-  "decoder_config": "Set nominal_ticks, data_ticks and sample_percent. Use a common integer reference clock. CRC is the received value."
+  "decoder_config": "Set nominal_ticks, data_ticks and sample_percent. Use a common integer reference clock. CRC is the received value.",
+  "stimulus_classes": [
+    "can_block_seq",
+    "can_base_frame_seq",
+    "can_extended_seq",
+    "can_remote_seq",
+    "can_data_seq",
+    "can_empty_seq",
+    "can_capture_seq",
+    "can_error_seq"
+  ],
+  "observed_coverpoints": [
+    "fd",
+    "extended_id",
+    "remote_frame",
+    "brs",
+    "dlc",
+    "acknowledged"
+  ],
+  "injection": "UNKNOWN_TX"
 }

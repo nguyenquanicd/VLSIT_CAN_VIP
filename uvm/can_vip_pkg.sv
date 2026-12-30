@@ -9,5 +9,6 @@ package can_vip_pkg;
   `include "can_coverage.svh"
   `include "can_agent.svh"
   `include "can_seq.svh"
+  `include "can_library.svh"
   `include "can_responder.svh"
 endpackage

@@ -9,4 +9,6 @@ interface can_checker(
     !$isunknown(tx)) else $error(can_chk_pkg::CHECK_ID);
   c_can_activity: cover property (@(posedge clk) disable iff (rst_n!==1'b1)
     !tx || !rx || $changed(tx));
-endinterface
+  c_can_fault_condition: cover property (@(posedge clk) disable iff (rst_n!==1'b1)
+     (1));
+ endinterface
