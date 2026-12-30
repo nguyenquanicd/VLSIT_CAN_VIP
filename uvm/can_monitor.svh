@@ -1,20 +1,287 @@
+// SPDX-License-Identifier: Apache-2.0
+// New object per observation. No dependency on the driver or sequence item.
+class can_transfer extends uvm_sequence_item;
+  time started,finished;
+  bit aborted_by_reset,malformed;
+  longint unsigned start_cycle;
+  logic [31:0] words[$];
+  logic [28:0] identifier;
+  logic [3:0] dlc;
+  logic extended_id;
+  logic remote_frame;
+  logic fd;
+  logic brs;
+  logic esi;
+  logic acknowledged;
+  logic [20:0] crc;
+  int unsigned stuff_count;
+  logic [3:0] stuff_code;
+  string reason;
+  `uvm_object_utils(can_transfer)
+  virtual function void do_copy(uvm_object rhs);
+    can_transfer source;
+    if(!$cast(source,rhs) || source==null) begin
+      `uvm_fatal("COPY","Unexpected transaction type")
+      return;
+    end
+    super.do_copy(rhs);
+    started=source.started;
+    finished=source.finished;
+    aborted_by_reset=source.aborted_by_reset;
+    malformed=source.malformed;
+    start_cycle=source.start_cycle;
+    words=source.words;
+    identifier=source.identifier;
+    dlc=source.dlc;
+    extended_id=source.extended_id;
+    remote_frame=source.remote_frame;
+    fd=source.fd;
+    brs=source.brs;
+    esi=source.esi;
+    acknowledged=source.acknowledged;
+    crc=source.crc;
+    stuff_count=source.stuff_count;
+    stuff_code=source.stuff_code;
+    reason=source.reason;
+  endfunction
+  virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
+    can_transfer other;
+    if(!$cast(other,rhs) || other==null) return 0;
+    if(words!==other.words) return 0;
+    if(identifier!==other.identifier) return 0;
+    if(dlc!==other.dlc) return 0;
+    if(extended_id!==other.extended_id) return 0;
+    if(remote_frame!==other.remote_frame) return 0;
+    if(fd!==other.fd) return 0;
+    if(brs!==other.brs) return 0;
+    if(esi!==other.esi) return 0;
+    if(acknowledged!==other.acknowledged) return 0;
+    if(crc!==other.crc) return 0;
+    if(stuff_count!==other.stuff_count) return 0;
+    if(stuff_code!==other.stuff_code) return 0;
+    return 1;
+  endfunction
+  virtual function string convert2string();
+    string text; text="can_transfer";
+    text={text,$sformatf(" started=%0h",started)};
+    text={text,$sformatf(" finished=%0h",finished)};
+    text={text,$sformatf(" aborted_by_reset=%0h",aborted_by_reset)};
+    text={text,$sformatf(" malformed=%0h",malformed)};
+    text={text,$sformatf(" start_cycle=%0h",start_cycle)};
+    foreach(words[i]) text={text,$sformatf(" words[%0d]=%0h",i,words[i])};
+    text={text,$sformatf(" identifier=%0h",identifier)};
+    text={text,$sformatf(" dlc=%0h",dlc)};
+    text={text,$sformatf(" extended_id=%0h",extended_id)};
+    text={text,$sformatf(" remote_frame=%0h",remote_frame)};
+    text={text,$sformatf(" fd=%0h",fd)};
+    text={text,$sformatf(" brs=%0h",brs)};
+    text={text,$sformatf(" esi=%0h",esi)};
+    text={text,$sformatf(" acknowledged=%0h",acknowledged)};
+    text={text,$sformatf(" crc=%0h",crc)};
+    text={text,$sformatf(" stuff_count=%0h",stuff_count)};
+    text={text,$sformatf(" stuff_code=%0h",stuff_code)};
+    text={text," ",reason};
+    return text;
+  endfunction
+  virtual function void do_record(uvm_recorder recorder);
+    super.do_record(recorder);
+    recorder.record_field("started",started,$bits(started),UVM_HEX);
+    recorder.record_field("finished",finished,$bits(finished),UVM_HEX);
+    recorder.record_field("aborted_by_reset",aborted_by_reset,$bits(aborted_by_reset),UVM_HEX);
+    recorder.record_field("malformed",malformed,$bits(malformed),UVM_HEX);
+    recorder.record_field("start_cycle",start_cycle,$bits(start_cycle),UVM_HEX);
+    foreach(words[i]) recorder.record_field($sformatf("words[%0d]",i),words[i],$bits(words[i]),UVM_HEX);
+    recorder.record_field("identifier",identifier,$bits(identifier),UVM_HEX);
+    recorder.record_field("dlc",dlc,$bits(dlc),UVM_HEX);
+    recorder.record_field("extended_id",extended_id,$bits(extended_id),UVM_HEX);
+    recorder.record_field("remote_frame",remote_frame,$bits(remote_frame),UVM_HEX);
+    recorder.record_field("fd",fd,$bits(fd),UVM_HEX);
+    recorder.record_field("brs",brs,$bits(brs),UVM_HEX);
+    recorder.record_field("esi",esi,$bits(esi),UVM_HEX);
+    recorder.record_field("acknowledged",acknowledged,$bits(acknowledged),UVM_HEX);
+    recorder.record_field("crc",crc,$bits(crc),UVM_HEX);
+    recorder.record_field("stuff_count",stuff_count,$bits(stuff_count),UVM_HEX);
+    recorder.record_field("stuff_code",stuff_code,$bits(stuff_code),UVM_HEX);
+    recorder.record_string("reason",reason);
+  endfunction
+  function new(string name="can_transfer");
+    super.new(name); started=$time;
+  endfunction
+endclass
+
 class can_monitor extends uvm_monitor;
   `uvm_component_utils(can_monitor)
   can_cfg cfg;
   uvm_analysis_port #(can_sample) samples;
+  typedef can_transfer transfer_t;
+  uvm_analysis_port #(transfer_t) transfers;
+  uvm_analysis_port #(int unsigned) outstanding_ap;
+  bit in_reset=1;
+  int unsigned outstanding;
+  longint unsigned cycle_count;
+  protected transfer_t active_items[$];
+  protected uvm_phase current_phase;
+  function transfer_t begin_transfer(string label);
+    transfer_t item;
+    item=transfer_t::type_id::create(label);
+    item.start_cycle=cycle_count;
+    if(!outstanding) current_phase.raise_objection(this,"receiving");
+    active_items.push_back(item);
+    outstanding=active_items.size(); outstanding_ap.write(outstanding);
+    return item;
+  endfunction
+  virtual function void post_observe(transfer_t item);
+  endfunction
+  function void publish(transfer_t item);
+    int index;
+    index=-1;
+    foreach(active_items[j]) if(active_items[j]==item) begin index=j; break; end
+    if(index<0) return;
+    active_items.delete(index);
+    item.finished=$time; outstanding=active_items.size();
+    if(item.aborted_by_reset) item.reason="reset";
+    else if(item.malformed && !item.reason.len()) item.reason="framing";
+    post_observe(item);
+    if(cfg.trace_en) `uvm_info("OBSERVED",item.convert2string(),UVM_MEDIUM)
+    if(cfg.en_monitor_ap) transfers.write(item);
+    outstanding_ap.write(outstanding);
+    if(!outstanding) current_phase.drop_objection(this,"received");
+  endfunction
+  function void terminate_partial(bit reset,string reason="framing");
+    while(active_items.size()) begin
+      transfer_t partial;
+      partial=active_items[0]; partial.aborted_by_reset=reset; partial.malformed=!reset; partial.reason=reason;
+      publish(partial);
+    end
+    flush_decoder();
+  endfunction
   function new(string name,uvm_component parent);
-    super.new(name,parent); samples=new("samples",this);
+    super.new(name,parent); transfers=new("transfers",this);
+    outstanding_ap=new("outstanding_ap",this); samples=new("samples",this);
   endfunction
   task run_phase(uvm_phase phase);
     can_sample pkt;
+    current_phase=phase;
+    if(cfg.drain_time_ns) phase.phase_done.set_drain_time(this,cfg.drain_time_ns*1ns);
+    flush_decoder();
     forever begin
       @(cfg.vif.mon);
-      if(cfg.vif.mon.rst_n!==1) continue;
+      cycle_count++;
+      if(cfg.vif.mon.rst_n!==1) begin
+        if(!in_reset) terminate_partial(1);
+        in_reset=1; continue;
+      end
+      in_reset=0;
+      if(cfg.decode_limit && active_items.size() &&
+         cycle_count-active_items[0].start_cycle>=cfg.decode_limit)
+        terminate_partial(0,"timeout");
       pkt=can_sample::type_id::create("pkt");
       pkt.stamp=$time;
       pkt.tx=cfg.vif.mon.tx;
       pkt.rx=cfg.vif.mon.rx;
+      decode_step(pkt);
       samples.write(pkt);
     end
   endtask
+
+  transfer_t frame;
+  logic raw[$],previous;
+  int sample_in,remaining,period,header,body_end,run,tail,crc_width,crc_bits,idle_run;
+  bit previous_bit,expect_final_stuff;
+  function void flush_decoder();
+
+    frame=null; previous=1; idle_run=11;
+  endfunction
+
+  function int bytes_for(logic [3:0] code,bit fd);
+    if(!fd) return code>8?8:code;
+    case(code)
+      9:return 12; 10:return 16; 11:return 20; 12:return 24;
+      13:return 32; 14:return 48; 15:return 64; default:return code;
+    endcase
+  endfunction
+  function void take_bit(logic v);
+    int index;
+    if($isunknown(v)) begin terminate_partial(0); idle_run=0; return; end
+    if(tail) begin
+      if(tail==2) frame.acknowledged=!v;
+      else if(!v) frame.malformed=1;
+      if(tail==10) begin
+        publish(frame); frame=null; idle_run=0;
+      end else tail++;
+      return;
+    end
+    if(frame.fd && body_end && raw.size()==body_end) begin
+      if(crc_bits%5==0) begin
+        if(v==previous_bit) frame.malformed=1;
+      end else begin
+        index=crc_bits-crc_bits/5-1;
+        if(index<4) frame.stuff_code[3-index]=v;
+        else frame.crc[crc_width+3-index]=v;
+        if(index==crc_width+3) tail=1;
+      end
+      previous_bit=v; crc_bits++; return;
+    end
+    if(run==5) begin
+      if(v==previous_bit) begin terminate_partial(0); idle_run=0; return; end
+      previous_bit=v; run=1; frame.stuff_count++;
+      if(expect_final_stuff) tail=1;
+      return;
+    end
+    run=run && v==previous_bit?run+1:1; previous_bit=v;
+    index=raw.size(); raw.push_back(v);
+    if(index>=1 && index<=11) frame.identifier=(frame.identifier<<1)|v;
+    if(index==13) frame.extended_id=v;
+    if(index>=14 && index<=31 && frame.extended_id)
+      frame.identifier=(frame.identifier<<1)|v;
+    if(index==(frame.extended_id?33:14)) begin
+      frame.fd=v;
+      frame.remote_frame=!v && raw[frame.extended_id?32:12];
+      header=frame.extended_id?(v?41:39):(v?22:19);
+    end
+    if(!header) return;
+    if(frame.fd && index==header-6) frame.brs=v;
+    if(frame.fd && index==header-5) frame.esi=v;
+    if(index==header-1) begin
+      frame.dlc={raw[index-3],raw[index-2],raw[index-1],v};
+      body_end=header+(frame.remote_frame?0:8*bytes_for(frame.dlc,frame.fd));
+      crc_width=frame.fd?(frame.dlc>10?21:17):15;
+    end
+    if(index<header) return;
+    if(index<body_end) begin
+      if((index-header)%8==0) frame.words.push_back(0);
+      frame.words[$][7-(index-header)%8]=v;
+    end else if(!frame.fd) begin
+      frame.crc[14-(index-body_end)]=v;
+      if(index==body_end+14) begin
+        if(run==5) expect_final_stuff=1; else tail=1;
+      end
+    end
+  endfunction
+  function void decode_step(can_sample p);
+
+    logic level;
+    level=p.rx;
+    if(frame==null) begin
+      if(level===1) idle_run++;
+      if(level!==0 || previous!==1 || idle_run<3) begin
+        previous=level; if(level!==1) idle_run=0;
+        return;
+      end
+      frame=begin_transfer("can_frame");
+      frame.fd=0; frame.brs=0; frame.esi=0; frame.remote_frame=0; frame.identifier=0; frame.crc=0;
+      frame.stuff_code=0; frame.stuff_count=0;
+      period=cfg.nominal_ticks; remaining=period; raw.delete(); run=0;
+      header=0; tail=0; crc_bits=0; body_end=0; expect_final_stuff=0;
+    end
+    previous=level;
+    sample_in=(period*cfg.sample_percent)/100;
+    if(sample_in>=period) sample_in=period-1;
+    if(period-remaining==sample_in) take_bit(level);
+    remaining--;
+    if(remaining<=0 && frame!=null) begin
+      period=frame.brs && !tail?cfg.data_ticks:cfg.nominal_ticks;
+      remaining=period;
+    end
+  endfunction
 endclass

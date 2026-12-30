@@ -33,5 +33,7 @@
   "advanced_modes": "Real-time Classical and FD sampling",
   "combinations": "CAN FD real-time transmit, SJW, error flags and recovery",
   "peer_features": "CAN FD arbitration loss, bit-error reporting and retry",
-  "peer_constraints": "Feed the resolved bus back to rx. Only one transmit or receive service may own the node driver at a time."
+  "peer_constraints": "Feed the resolved bus back to rx. Only one transmit or receive service may own the node driver at a time.",
+  "decoder": "Classical and FD frame extraction",
+  "decoder_config": "Set nominal_ticks, data_ticks and sample_percent. Use a common integer reference clock. CRC is the received value."
 }
