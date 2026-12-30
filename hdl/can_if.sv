@@ -41,4 +41,5 @@ interface can_if(input logic clk, rst_n);
     input rst_n, tx, rx;
   endclocking
   can_checker u_checker (.*);
+  `include "can_block.svh"
 endinterface

@@ -2,8 +2,8 @@
   "id": "008",
   "tag": "can",
   "protocol": "CAN",
-  "scope": "Classical CAN base data frame, 11-bit ID, DLC 1, CRC-15, stuffing and ACK sample",
-  "deferred": "Arbitration recovery, error frames, variable DLC, extended ID and FD",
+  "scope": "Classical CAN base and extended identifiers, data and remote frames, DLC 0\u20138, CRC-15, stuffing, arbitration loss and ACK, Classical CAN receive with de-stuffing, CRC and delimiter checks",
+  "deferred": "No CAN FD, re-synchronization, error confinement or retransmission",
   "outputs": {
     "tx": 1
   },
@@ -17,5 +17,13 @@
   "qualification": "NOT_RUN",
   "approved_gates": [],
   "schema": "vlsit_preview/1",
-  "status": "UNQUALIFIED"
+  "status": "UNQUALIFIED",
+  "reference": "Bosch CAN 2.0 Part B",
+  "block_options": {
+    "opt_identifier": "0",
+    "opt_extended_id": "0",
+    "opt_remote_frame": "0",
+    "opt_dlc": "1"
+  },
+  "capture": "Start before SOF with a recessive bus. The receiver stays recessive and never acknowledges. Words hold bytes. Responses contain IDE at bit 30, RTR at bit 29 and identifier in bits 28:0, followed by DLC and the observed ACK slot."
 }

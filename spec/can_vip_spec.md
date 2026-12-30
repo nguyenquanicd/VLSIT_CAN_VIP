@@ -1,6 +1,6 @@
-# CAN draft interface contract
+# CAN legacy single-request contract
 
-Classical CAN base data frame, 11-bit ID, DLC 1, CRC-15, stuffing and ACK sample. Deferred scope includes Arbitration recovery, error frames, variable DLC, extended ID and FD.
+Classical CAN base data frame, 11-bit ID, DLC 1, CRC-15, stuffing and ACK sample. Single-request API excludes Arbitration recovery, error frames, variable DLC, extended ID and FD.
 
 Drive pins (name and optional width) — tx. Sense pins — rx.
 Request fields — identifier:11 data:8. Default example — `identifier=42; data=85;`.
@@ -10,3 +10,5 @@ Supply clk and active-low rst_n. The active driver begins on falling edges. One 
 The sequence retains the request object. Inspect its aborted flag and 32-bit result after completion. The result holds read samples for implemented read paths. Unsupported responses are outside this draft. The monitor publishes one sample per rising edge outside reset. Coverage samples the low bit of tx and rx. The assertion in requirements.csv is a proposed check only.
 
 No approved baseline. Specification intake, protocol and independent DUT research, trace planning, architecture review and qualification remain pending.
+
+See [block transfers](block_api.md) for extended behavior.

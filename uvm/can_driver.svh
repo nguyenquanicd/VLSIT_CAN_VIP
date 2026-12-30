@@ -8,11 +8,21 @@ class can_driver extends uvm_driver #(can_item);
     forever begin
       seq_item_port.get_next_item(req);
       done=0;
+      req.status=0;
+      req.responses.delete();
       fork
         begin
           do cfg.vif.tick(); while(cfg.vif.rst_n!==1);
           fork
-            begin cfg.vif.transfer(req.identifier, req.data, req.result); done=1; end
+            begin
+              if(req.capture)
+                cfg.vif.capture_frame(req.words,req.responses,req.status);
+              else if(req.extended_mode)
+                cfg.vif.transfer_block(req.opt_identifier, req.opt_extended_id, req.opt_remote_frame, req.opt_dlc,
+                                       req.words,req.masks,req.responses,req.status);
+              else cfg.vif.transfer(req.identifier, req.data, req.result);
+              done=1;
+            end
             wait(cfg.vif.rst_n!==1);
           join_any
           disable fork;
@@ -22,6 +32,7 @@ class can_driver extends uvm_driver #(can_item);
       disable fork;
       req.aborted=!done;
       if(!done) begin
+        req.status=4;
         cfg.vif.idle();
         `uvm_error("ABORT","Reset or timeout during request")
       end

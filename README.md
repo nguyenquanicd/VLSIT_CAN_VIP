@@ -2,7 +2,7 @@
 
 **Development preview · NOT_RUN · no approved gates**
 
-Classical CAN base data frame, 11-bit ID, DLC 1, CRC-15, stuffing and ACK sample. Deferred scope includes Arbitration recovery, error frames, variable DLC, extended ID and FD.
+Classical CAN base and extended identifiers, data and remote frames, DLC 0–8, CRC-15, stuffing, arbitration loss and ACK, Classical CAN receive with de-stuffing, CRC and delimiter checks. Deferred scope includes No CAN FD, re-synchronization, error confinement or retransmission.
 
 [Draft contract](spec/can_vip_spec.md) · [Interface and transfer task](hdl/can_if.sv) · [Active example](examples/quickstart/can_quickstart.sv) · [Passive example](examples/passive/can_passive.sv)
 
@@ -13,3 +13,12 @@ The sample stream is agent.monitor.samples. The item test checks constructor def
 [Checker](hdl/can_checker.sv) · [Preview configuration](spec/vip_config.json) · [Parent catalog](https://github.com/nguyenquanicd/VLSIT_OPEN_VIP_CORE)
 
 The preview configuration documents the source interface. It has not been approved as a flow input. The self-test covers item construction only. The shared base snapshot comes from VLSIT_ASIC_VIP_DESIGN_AI_FLOW d27f1da35e6d.
+
+## Extended transfers
+
+[Block API, protocol options and limitations](spec/block_api.md) · Development source, verification deferred.
+
+
+## Frame capture
+
+Set transaction.capture to 1. It takes priority over extended_mode. Start before SOF with a recessive bus. The receiver stays recessive and never acknowledges. Words hold bytes. Responses contain IDE at bit 30, RTR at bit 29 and identifier in bits 28:0, followed by DLC and the observed ACK slot.
