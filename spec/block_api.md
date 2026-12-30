@@ -27,7 +27,7 @@ Set transaction.capture to 1. It takes priority over extended_mode. Start before
 
 Active Classical CAN ACK, retries, remote replies and FD frame transmitter. Run fd_send on a separate idle bus with nominal_ticks and data_ticks sized in reference clocks per bit. The Classical CAN responder uses one reference tick per bit.
 
-Real-time sampling uses fixed sample fractions and 1 ps precision. Use tick mode for SJW adjustment. Error flags and bus-off recovery still use nominal_ticks. See [responder usage](responder.md).
+Use positive tick counts for fallback. Select timing according to the configured transceiver and simulator precision. See [responder usage](responder.md).
 
 
 ## Extended profile
@@ -43,3 +43,8 @@ See the [profile API and configuration](profiles.md). Runtime qualification is d
 ## Real-time Classical and FD sampling
 
 See the [advanced mode API and configuration](modes.md). Runtime qualification is deferred.
+
+
+## CAN FD real-time transmit, SJW, error flags and recovery
+
+See the [combined mode API](combinations.md). Runtime qualification is deferred.

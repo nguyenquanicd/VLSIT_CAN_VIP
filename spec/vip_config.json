@@ -3,7 +3,7 @@
   "tag": "can",
   "protocol": "CAN",
   "scope": "Classical CAN base and extended identifiers, data and remote frames, DLC 0\u20138, CRC-15, stuffing, arbitration loss and ACK, Classical CAN receive with de-stuffing, CRC and delimiter checks",
-  "deferred": "Real-time sampling uses fixed sample fractions and 1 ps precision. Use tick mode for SJW adjustment. Error flags and bus-off recovery still use nominal_ticks.",
+  "deferred": "Use positive tick counts for fallback. Select timing according to the configured transceiver and simulator precision.",
   "outputs": {
     "tx": 1
   },
@@ -30,5 +30,6 @@
   "role_extension": "Active Classical CAN ACK, retries, remote replies and FD frame transmitter",
   "extensions": "CAN FD reception, bit timing, fault states and bus-off recovery",
   "profile": "Mixed Classical and FD receive service with timed dominant pulses",
-  "advanced_modes": "Real-time Classical and FD sampling"
+  "advanced_modes": "Real-time Classical and FD sampling",
+  "combinations": "CAN FD real-time transmit, SJW, error flags and recovery"
 }

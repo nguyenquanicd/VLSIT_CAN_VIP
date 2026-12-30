@@ -25,3 +25,8 @@ See the [profile API and configuration](spec/profiles.md). Runtime qualification
 ## Real-time Classical and FD sampling
 
 See the [advanced mode API and configuration](spec/modes.md). Runtime qualification is deferred.
+
+
+## CAN FD real-time transmit, SJW, error flags and recovery
+
+See the [combined mode API](spec/combinations.md). Runtime qualification is deferred.

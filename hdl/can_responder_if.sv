@@ -58,11 +58,18 @@ interface can_responder_if  (
       else if(rx_errors) rx_errors--;
     end else rx_errors++;
   endfunction
+  realtime nominal_ns=0,data_ns=0,nominal_sjw_ns=0,data_sjw_ns=0;
+  realtime previous_fall=-1;
+  always @(negedge rx) previous_fall=$realtime;
+  task automatic bit_wait(input int count,ticks,input bit fast);
+    if(nominal_ns>0 && data_ns>0) #(count*(fast?data_ns:nominal_ns));
+    else repeat(count*ticks) link.tick();
+  endtask
   task automatic recover(input int unsigned nominal_ticks);
     int groups,run;
     groups=0; run=0; link.tx=1;
     while(groups<128) begin
-      repeat(nominal_ticks) link.tick();
+      bit_wait(1,nominal_ticks,0);
       run=rx===1?run+1:0;
       if(run==11) begin groups++; run=0; end
     end
@@ -71,14 +78,15 @@ interface can_responder_if  (
   task automatic error_flag(input int unsigned nominal_ticks);
     if(node_state()==BUS_OFF) return;
     link.tx=node_state()!=ERROR_ACTIVE;
-    repeat(6*nominal_ticks) link.tick();
+    bit_wait(6,nominal_ticks,0);
     link.tx=1;
-    while(rx!==1) link.tick();
-    repeat(11*nominal_ticks) link.tick();
-    if(node_state()==ERROR_PASSIVE) repeat(8*nominal_ticks) link.tick();
+    if(nominal_ns>0 && data_ns>0) wait(rx===1);
+    else while(rx!==1) link.tick();
+    bit_wait(11,nominal_ticks,0);
+    if(node_state()==ERROR_PASSIVE) bit_wait(8,nominal_ticks,0);
   endtask
   // Enter on a bit boundary and return at the next boundary.
-  realtime nominal_ns=0,data_ns=0;
+
   real nominal_sample=0.8,data_sample=0.7;
   bit sampling_fast;
   task automatic sample_fd(input int ticks,output logic v);
@@ -86,11 +94,33 @@ interface can_responder_if  (
     logic last;
     bit adjusted;
     if(nominal_ns>0 && data_ns>0) begin
-      realtime duration,point;
+      realtime duration,point,start_at,limit,adjust;
       duration=sampling_fast?data_ns:nominal_ns;
       point=duration*(sampling_fast?data_sample:nominal_sample);
       if(point<0.001 || duration-point<0.001) $fatal(1,"Invalid CAN sample");
-      #(point); v=rx; #(duration-point); return;
+      start_at=$realtime; limit=sampling_fast?data_sjw_ns:nominal_sjw_ns;
+      if(limit<0 || limit>=duration-point || limit>=point) $fatal(1,"CAN SJW");
+      #(point);
+      adjust=previous_fall-start_at;
+      if(adjust>0 && limit>0) begin
+        if(adjust>limit) adjust=limit;
+        #(adjust); v=rx; #(duration-point);
+      end else begin
+        v=rx;
+        if(limit>0) begin
+          fork begin
+            fork
+              #(duration-point);
+              begin
+                @(negedge rx);
+                if($realtime<start_at+duration-limit) #(start_at+duration-limit-$realtime);
+              end
+            join_any
+            disable fork;
+          end join
+        end else #(duration-point);
+      end
+      return;
     end
     lim=ticks; sp=ticks*sample_percent/100;
     if(sp>=ticks) sp=ticks-1;
@@ -149,15 +179,22 @@ interface can_responder_if  (
       crc<<=1; if(feedback) crc^=poly;
     end
     foreach(coded[i]) begin
-      link.tx=coded[i]; repeat((brs && i>=rate_index_coded)?data_ticks:nominal_ticks) link.tick();
+      link.tx=coded[i]; bit_wait(1,(brs && i>=rate_index_coded)?data_ticks:nominal_ticks,brs && i>=rate_index_coded);
     end
     for(int i=0;i<width+4;i++) begin
-      if(i%4==0) begin link.tx=!link.tx; repeat(brs?data_ticks:nominal_ticks) link.tick(); end
+      if(i%4==0) begin link.tx=!link.tx; bit_wait(1,brs?data_ticks:nominal_ticks,brs); end
       link.tx=i<4?sbc[3-i]:crc[width+3-i];
-      repeat(brs?data_ticks:nominal_ticks) link.tick();
+      bit_wait(1,brs?data_ticks:nominal_ticks,brs);
     end
-    link.tx=1; repeat(2*nominal_ticks) link.tick(); ack=rx===0; record_event(1,ack,0,!ack);
-    repeat(11*nominal_ticks) link.tick();
+    link.tx=1; bit_wait(1,nominal_ticks,0);
+    if(nominal_ns>0 && data_ns>0) begin
+      #(nominal_ns*nominal_sample); ack=rx===0; #(nominal_ns*(1.0-nominal_sample));
+    end else begin
+      int point;
+      point=nominal_ticks*sample_percent/100;
+      repeat(point) link.tick(); ack=rx===0; repeat(nominal_ticks-point) link.tick();
+    end record_event(1,ack,0,!ack);
+    bit_wait(11,nominal_ticks,0);
   endtask
 
   task automatic idle();

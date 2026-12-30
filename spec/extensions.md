@@ -6,7 +6,7 @@ Run fd_receive for an individual FD frame or fd_run for a dedicated FD peer inst
 
 ## Integration limits
 
-Real-time sampling uses fixed sample fractions and 1 ps precision. Use tick mode for SJW adjustment. Error flags and bus-off recovery still use nominal_ticks.
+Use positive tick counts for fallback. Select timing according to the configured transceiver and simulator precision.
 
 Use the updated sim/can_vip.f from the repository root with UVM compiled first. Additional standalone interfaces and modules require explicit instantiation. The default UVM agent does not automatically enable them. Run standalone tasks only while their pins have no other active driver. Provide external reset and timeout handling.
 
@@ -29,3 +29,8 @@ See the [profile API and configuration](profiles.md). Runtime qualification is d
 ## Real-time Classical and FD sampling
 
 See the [advanced mode API and configuration](modes.md). Runtime qualification is deferred.
+
+
+## CAN FD real-time transmit, SJW, error flags and recovery
+
+See the [combined mode API](combinations.md). Runtime qualification is deferred.

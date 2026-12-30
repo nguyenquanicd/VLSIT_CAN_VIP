@@ -31,7 +31,7 @@ Classical CAN acknowledging peer, filtered remote replies, retry budget, error c
 
 Run fd_send on a separate idle bus with nominal_ticks and data_ticks sized in reference clocks per bit. The Classical CAN responder uses one reference tick per bit.
 
-**Current limits** — Real-time sampling uses fixed sample fractions and 1 ps precision. Use tick mode for SJW adjustment. Error flags and bus-off recovery still use nominal_ticks.
+**Current limits** — Use positive tick counts for fallback. Select timing according to the configured transceiver and simulator precision.
 
 
 ## Extended profile
@@ -47,3 +47,8 @@ See the [profile API and configuration](spec/profiles.md). Runtime qualification
 ## Real-time Classical and FD sampling
 
 See the [advanced mode API and configuration](spec/modes.md). Runtime qualification is deferred.
+
+
+## CAN FD real-time transmit, SJW, error flags and recovery
+
+See the [combined mode API](spec/combinations.md). Runtime qualification is deferred.
