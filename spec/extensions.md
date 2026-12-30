@@ -6,7 +6,7 @@ Run fd_receive for an individual FD frame or fd_run for a dedicated FD peer inst
 
 ## Integration limits
 
-Receive timing uses reference ticks. Fault offsets use 1 ps precision. Report exceptional confinement events through confinement_event.
+Real-time sampling uses fixed sample fractions and 1 ps precision. Use tick mode for SJW adjustment. Error flags and bus-off recovery still use nominal_ticks.
 
 Use the updated sim/can_vip.f from the repository root with UVM compiled first. Additional standalone interfaces and modules require explicit instantiation. The default UVM agent does not automatically enable them. Run standalone tasks only while their pins have no other active driver. Provide external reset and timeout handling.
 
@@ -24,3 +24,8 @@ Design reference — Bosch CAN 2.0 and ISO CAN FD frame profile. Development sou
 ## Mixed Classical and FD receive service with timed dominant pulses
 
 See the [profile API and configuration](profiles.md). Runtime qualification is deferred.
+
+
+## Real-time Classical and FD sampling
+
+See the [advanced mode API and configuration](modes.md). Runtime qualification is deferred.

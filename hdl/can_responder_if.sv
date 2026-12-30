@@ -78,10 +78,20 @@ interface can_responder_if  (
     if(node_state()==ERROR_PASSIVE) repeat(8*nominal_ticks) link.tick();
   endtask
   // Enter on a bit boundary and return at the next boundary.
+  realtime nominal_ns=0,data_ns=0;
+  real nominal_sample=0.8,data_sample=0.7;
+  bit sampling_fast;
   task automatic sample_fd(input int ticks,output logic v);
     int sp,lim,phase;
     logic last;
     bit adjusted;
+    if(nominal_ns>0 && data_ns>0) begin
+      realtime duration,point;
+      duration=sampling_fast?data_ns:nominal_ns;
+      point=duration*(sampling_fast?data_sample:nominal_sample);
+      if(point<0.001 || duration-point<0.001) $fatal(1,"Invalid CAN sample");
+      #(point); v=rx; #(duration-point); return;
+    end
     lim=ticks; sp=ticks*sample_percent/100;
     if(sp>=ticks) sp=ticks-1;
     adjusted=0; last=rx;
@@ -202,8 +212,13 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
     int width,header,streak,stuffs,n,period,dlc,base;
     frame=new(); link.tx=1;
     if(!nominal_ticks || !data_ticks || node_state()==BUS_OFF) begin frame.code=1; return; end
-    while(rx!==1) link.tick();
-    while(rx!==0) link.tick();
+    sampling_fast=0;
+    if(nominal_ns>0 && data_ns>0) begin
+      wait(rx===1); wait(rx===0);
+    end else begin
+      while(rx!==1) link.tick();
+      while(rx!==0) link.tick();
+    end
     period=nominal_ticks; streak=0; stuffs=0; n=0; header=0;
     forever begin
       sample_fd(period,v);
@@ -252,7 +267,7 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
           record_event(0,frame.code==0,0,0); return;
         end
         if(header && raw.size()==header-5) begin
-        fast=v; if(fast) period=data_ticks;
+        fast=v; sampling_fast=fast; if(fast) period=data_ticks;
       end
       if(header && raw.size()==header) begin
         if(!raw[header-8] || raw[header-7]) begin frame.code=4; record_event(0,0,0,0); return; end
@@ -284,6 +299,7 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
         fb=crc[width-1]^v; crc<<=1; if(fb) crc^=poly;
       end else if(v!==crc[width+3-i]) frame.code=6;
     end
+    sampling_fast=0;
     sample_fd(nominal_ticks,v); if(v!==1) frame.code=4;
     if(acknowledge && frame.code==0) link.tx=0;
     sample_fd(nominal_ticks,v); frame.side.push_back(v); link.tx=1;

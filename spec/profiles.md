@@ -6,7 +6,7 @@ Run fd_run with both bit periods. The receiver classifies the frame while de-stu
 
 ## Integration
 
-Receive timing uses reference ticks. Fault offsets use 1 ps precision. Report exceptional confinement events through confinement_event.
+Real-time sampling uses fixed sample fractions and 1 ps precision. Use tick mode for SJW adjustment. Error flags and bus-off recovery still use nominal_ticks.
 
 Use sim/can_vip.f from the VIP root with the UVM library available. Instantiate optional interfaces explicitly. Assign one owner per driven signal and provide reset and a testbench timeout.
 
@@ -20,3 +20,8 @@ See [earlier extensions](extensions.md), [responder](responder.md) and [transfer
 ## Status
 
 Design reference — Bosch CAN 2.0 and ISO CAN FD frame profile. Runtime qualification is NOT_RUN. Stimulus policies cannot serve as independent RTL DUTs.
+
+
+## Real-time Classical and FD sampling
+
+See the [advanced mode API and configuration](modes.md). Runtime qualification is deferred.

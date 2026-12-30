@@ -20,3 +20,8 @@ CAN FD reception, bit timing, fault states and bus-off recovery. See [integratio
 ## Mixed Classical and FD receive service with timed dominant pulses
 
 See the [profile API and configuration](spec/profiles.md). Runtime qualification is deferred.
+
+
+## Real-time Classical and FD sampling
+
+See the [advanced mode API and configuration](spec/modes.md). Runtime qualification is deferred.

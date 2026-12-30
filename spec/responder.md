@@ -22,7 +22,7 @@ Wire RX to the resolved bus. fd_send is a separate single-sender task for an idl
 
 ## Limits
 
-Receive timing uses reference ticks. Fault offsets use 1 ps precision. Report exceptional confinement events through confinement_event. See [extension API](extensions.md) for details. No qualification results.
+Real-time sampling uses fixed sample fractions and 1 ps precision. Use tick mode for SJW adjustment. Error flags and bus-off recovery still use nominal_ticks. See [extension API](extensions.md) for details. No qualification results.
 
 ## Companion API
 
@@ -39,3 +39,8 @@ Use standalone interface tasks only with the corresponding driver quiescent, res
 ## Mixed Classical and FD receive service with timed dominant pulses
 
 See the [profile API and configuration](profiles.md). Runtime qualification is deferred.
+
+
+## Real-time Classical and FD sampling
+
+See the [advanced mode API and configuration](modes.md). Runtime qualification is deferred.
