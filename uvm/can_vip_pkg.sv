@@ -4,6 +4,7 @@ package can_vip_pkg;
   `include "uvm_macros.svh"
   `include "can_item.svh"
   `include "can_cfg.svh"
+  `include "can_services.svh"
   `include "can_driver.svh"
   `include "can_monitor.svh"
   `include "can_coverage.svh"

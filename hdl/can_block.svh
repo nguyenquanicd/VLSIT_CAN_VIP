@@ -108,3 +108,18 @@ task automatic capture_frame(
   repeat(7) begin tick(); if(rx!==1) status=2; end
 
 endtask
+
+
+task automatic retry_frame(input int unsigned identifier,input bit extended_id,remote_frame,
+    input int unsigned dlc,input logic [31:0] payload[$],
+    input int unsigned retry_limit,backoff_ticks,input bit retry_errors,
+    output int unsigned attempts,status,output logic [31:0] history[$]);
+  logic [31:0] data[$],masks[$],acks[$];
+  history.delete(); attempts=0; data=payload;
+  forever begin
+    transfer_block(identifier,extended_id,remote_frame,dlc,data,masks,acks,status);
+    history.push_back(status); attempts++;
+    if(attempts>retry_limit || !(status==3 || (retry_errors && status==2))) break;
+    repeat(backoff_ticks) tick();
+  end
+endtask

@@ -1,0 +1,30 @@
+# CAN sequenced operations
+
+The initial classic CAN attempt is followed by at most p_retry_limit additional attempts. Status 3 retries bus busy or arbitration loss. Enable p_retry_errors for status 2. p_history contains one status per attempt. This policy does not track FD node error counters.
+
+## Example inside a UVM task
+
+```systemverilog
+can_retry_frame_seq s = new();
+s.command.p_identifier='h321;
+s.command.p_dlc=2;
+s.command.p_payload='{1,2};
+s.command.p_retry_limit=3;
+s.command.p_backoff_ticks=12;
+s.start(agent.sequencer);
+```
+
+[Service commands](../uvm/can_services.svh)
+
+| Sequence | Inputs | In/out | Outputs |
+|---|---|---|---|
+| can_retry_frame_seq | p_identifier, p_extended_id, p_remote_frame, p_dlc, p_payload, p_retry_limit, p_backoff_ticks, p_retry_errors | — | p_attempts, p_status, p_history |
+
+## Dependent operations
+
+Queue distinct can_item instances or the corresponding command classes (replace the final _seq with _cmd) in can_chain_seq.requests. The sequence locks the sequencer, clones each request and stores the completed copy in results. Override prepare_step to consume earlier results before sending the next request. first_error is zero based and defaults to −1. Set stop_on_error to zero to continue after a device error. Reset or watchdog abort always stops the chain.
+
+Each service uses the existing active driver's hooks and watchdog. Configure all arguments explicitly. Use command.completion and command.status first. Output and in/out arguments may be stale after cancellation. Inspect protocol fields for device outcomes. Sequencer ownership does not imply a continuous chip select or a bus lock.
+
+
+Runtime qualification remains deferred.

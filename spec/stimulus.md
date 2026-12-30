@@ -41,3 +41,8 @@ Observed fields include fd, extended_id, remote_frame, brs, dlc, acknowledged. T
 - [uvm/can_monitor.svh](../uvm/can_monitor.svh)
 - [uvm/can_vip_pkg.sv](../uvm/can_vip_pkg.sv)
 - [uvm/seq/can_library.svh](../uvm/seq/can_library.svh)
+
+
+## Sequenced operations
+
+See [multi-step UVM operations](services.md) for command fields and an example.

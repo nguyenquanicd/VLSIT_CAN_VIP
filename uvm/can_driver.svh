@@ -8,6 +8,7 @@ class can_driver extends uvm_driver #(can_item);
   virtual function void post_drive(can_item item);
   endfunction
   task run_phase(uvm_phase phase);
+    can_service_item service;
     bit done,reset_seen;
     cfg.vif.idle();
     forever begin
@@ -28,7 +29,8 @@ class can_driver extends uvm_driver #(can_item);
                 cfg.vif.tx='x;
                 cfg.vif.tick();
                 cfg.vif.idle();
-              end else if(req.capture)
+              end else if($cast(service,req)) service.execute(cfg.vif);
+              else if(req.capture)
                 cfg.vif.capture_frame(req.words,req.responses,req.status);
               else if(req.extended_mode)
                 cfg.vif.transfer_block(req.opt_identifier, req.opt_extended_id, req.opt_remote_frame, req.opt_dlc,

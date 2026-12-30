@@ -54,5 +54,9 @@
     "dlc",
     "acknowledged"
   ],
-  "injection": "UNKNOWN_TX"
+  "injection": "UNKNOWN_TX",
+  "service_sequences": [
+    "can_retry_frame_seq",
+    "can_chain_seq"
+  ]
 }
