@@ -39,6 +39,66 @@ interface can_responder_if  (
   assign link.rx=rx;
   assign tx=link.tx;
   int unsigned filter_mask=0,filter_id=0,retry_limit=3,tx_errors,rx_errors;
+
+  typedef enum {ERROR_ACTIVE,ERROR_PASSIVE,BUS_OFF} node_state_e;
+  int unsigned sjw=1,sample_percent=75;
+  bit auto_error_flags=0;
+  function automatic node_state_e node_state();
+    if(tx_errors>=256) return BUS_OFF;
+    if(tx_errors>=128 || rx_errors>=128) return ERROR_PASSIVE;
+    return ERROR_ACTIVE;
+  endfunction
+  function automatic void record_event(input bit transmitter,success,arbitration_lost,ack_only);
+    if(node_state()==BUS_OFF || arbitration_lost) return;
+    if(transmitter) begin
+      if(success) begin if(tx_errors) tx_errors--; end
+      else if(!(ack_only && node_state()==ERROR_PASSIVE)) tx_errors+=8;
+    end else if(success) begin
+      if(rx_errors>127) rx_errors=127;
+      else if(rx_errors) rx_errors--;
+    end else rx_errors++;
+  endfunction
+  task automatic recover(input int unsigned nominal_ticks);
+    int groups,run;
+    groups=0; run=0; link.tx=1;
+    while(groups<128) begin
+      repeat(nominal_ticks) link.tick();
+      run=rx===1?run+1:0;
+      if(run==11) begin groups++; run=0; end
+    end
+    tx_errors=0; rx_errors=0;
+  endtask
+  task automatic error_flag(input int unsigned nominal_ticks);
+    if(node_state()==BUS_OFF) return;
+    link.tx=node_state()!=ERROR_ACTIVE;
+    repeat(6*nominal_ticks) link.tick();
+    link.tx=1;
+    while(rx!==1) link.tick();
+    repeat(11*nominal_ticks) link.tick();
+    if(node_state()==ERROR_PASSIVE) repeat(8*nominal_ticks) link.tick();
+  endtask
+  // Enter on a bit boundary and return at the next boundary.
+  task automatic sample_fd(input int ticks,output logic v);
+    int sp,lim,phase;
+    logic last;
+    bit adjusted;
+    lim=ticks; sp=ticks*sample_percent/100;
+    if(sp>=ticks) sp=ticks-1;
+    adjusted=0; last=rx;
+    for(int i=0;i<lim;i++) begin
+      if(!adjusted && last===1 && rx===0 && ticks>2) begin
+        if(i<sp) begin
+          phase=i<sjw?i:sjw; lim+=phase; sp+=phase;
+        end else begin
+          phase=lim-i<sjw?lim-i:sjw; lim-=phase;
+          if(lim<=i) break;
+        end
+        adjusted=1;
+      end
+      if(i==sp) v=rx;
+      last=rx; link.tick();
+    end
+  endtask
   function automatic int fd_length(input bit [3:0] dlc);
     case(dlc)
       9:return 12; 10:return 16; 11:return 20; 12:return 24;
@@ -52,7 +112,7 @@ interface can_responder_if  (
     bit [20:0] crc,poly;
     int width,stuffs,streak,rate_index,rate_index_coded;
     ack=0; dlc=frame.count;
-    if(frame.count>15 || frame.data.size()!=fd_length(dlc) || !nominal_ticks || !data_ticks) return;
+    if(tx_errors>=256 || frame.count>15 || frame.data.size()!=fd_length(dlc) || !nominal_ticks || !data_ticks) return;
     raw.push_back(0);
     for(int j=10;j>=0;j--) raw.push_back(frame.id[j+(ide?18:0)]);
     raw.push_back(ide); raw.push_back(ide);
@@ -86,7 +146,7 @@ interface can_responder_if  (
       link.tx=i<4?sbc[3-i]:crc[width+3-i];
       repeat(brs?data_ticks:nominal_ticks) link.tick();
     end
-    link.tx=1; repeat(2*nominal_ticks) link.tick(); ack=rx===0;
+    link.tx=1; repeat(2*nominal_ticks) link.tick(); ack=rx===0; record_event(1,ack,0,!ack);
     repeat(11*nominal_ticks) link.tick();
   endtask
 
@@ -98,9 +158,10 @@ interface can_responder_if  (
     packet q,r;
     logic [31:0] data[$], info[$], empty[$];
     int unsigned rc;
+    if(node_state()==BUS_OFF) begin recover(1); return; end
     link.capture_frame(data,info,rc);
-    if(rc!=0) begin rx_errors++; return; end
-    if(rx_errors) rx_errors--;
+    if(rc!=0) begin record_event(0,0,0,0); if(auto_error_flags) error_flag(1); return; end
+    record_event(0,1,0,0);
     if(info.size()<2) return;
     q=new(); q.id=info[0][28:0]; q.meta=info[0]; q.count=info[1]; q.data=data;
     requests.put(q);
@@ -110,8 +171,8 @@ interface can_responder_if  (
       repeat(r.delay_cycles) link.tick();
       for(int i=0;i<=retry_limit;i++) begin
         link.transfer_block(q.id,q.meta[30],0,q.count,r.data,empty,info,rc);
-        if(!rc) begin if(tx_errors) tx_errors--; break; end
-        if(rc!=3) tx_errors+=8;
+        if(!rc) begin record_event(1,1,0,0); break; end
+        record_event(1,0,rc==3,0);
         if(tx_errors>=256) break;
       end
     end
@@ -130,6 +191,92 @@ interface can_responder_if  (
       disable fork;
       idle();
       reset_epoch++;
+    end
+  endtask
+task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit acknowledge,
+      output packet frame);
+    bit raw[$],coded[$],prior,ide,fast,fb;
+    logic v;
+    bit [3:0] sbc;
+    bit [20:0] crc,poly;
+    int width,header,streak,stuffs,n,period,dlc,base;
+    frame=new(); link.tx=1;
+    if(!nominal_ticks || !data_ticks || node_state()==BUS_OFF) begin frame.code=1; return; end
+    while(rx!==1) link.tick();
+    while(rx!==0) link.tick();
+    period=nominal_ticks; streak=0; stuffs=0; n=0; header=0;
+    forever begin
+      sample_fd(period,v);
+      if($isunknown(v)) begin frame.code=2; record_event(0,0,0,0); return; end
+      coded.push_back(v);
+      if(streak==5) begin
+        if(v==prior) begin frame.code=3; record_event(0,0,0,0); return; end
+        prior=v; streak=1; stuffs++; continue;
+      end
+      streak=prior==v?streak+1:1; prior=v; raw.push_back(v);
+      if(raw.size()==14) begin ide=raw[13]; header=ide?41:22; end
+      if(header && raw.size()==header-5) begin
+        fast=v; if(fast) period=data_ticks;
+      end
+      if(header && raw.size()==header) begin
+        if(!raw[header-8] || raw[header-7]) begin frame.code=4; record_event(0,0,0,0); return; end
+        dlc=0;
+        for(int i=header-4;i<header;i++) dlc=2*dlc+raw[i];
+        n=header+8*fd_length(dlc);
+        frame.count=dlc; frame.meta={ide,fast,raw[header-5]};
+        for(int i=1;i<=11;i++) frame.id=(frame.id<<1)|raw[i];
+        if(ide) for(int i=14;i<=31;i++) frame.id=(frame.id<<1)|raw[i];
+      end
+      if(n && raw.size()==n) break;
+    end
+    for(int i=header;i<n;i+=8) begin
+      frame.data.push_back(0); base=frame.data.size()-1;
+      for(int j=0;j<8;j++) frame.data[base][7-j]=raw[i+j];
+    end
+    width=fd_length(dlc)<=16?17:21;
+    poly=width==17?21'h1685b:21'h102899;
+    crc=1<<(width-1);
+    foreach(coded[i]) begin
+      fb=crc[width-1]^coded[i]; crc<<=1; if(fb) crc^=poly;
+    end
+    sbc[3:1]=stuffs[2:0]^(stuffs[2:0]>>1); sbc[0]=^sbc[3:1];
+    for(int i=0;i<width+4;i++) begin
+      if(i%4==0) begin sample_fd(period,v); if(v!==!prior) frame.code=3; end
+      sample_fd(period,v); prior=v;
+      if(i<4) begin
+        if(v!==sbc[3-i]) frame.code=5;
+        fb=crc[width-1]^v; crc<<=1; if(fb) crc^=poly;
+      end else if(v!==crc[width+3-i]) frame.code=6;
+    end
+    sample_fd(nominal_ticks,v); if(v!==1) frame.code=4;
+    if(acknowledge && frame.code==0) link.tx=0;
+    sample_fd(nominal_ticks,v); frame.side.push_back(v); link.tx=1;
+    repeat(8) begin sample_fd(nominal_ticks,v); if(v!==1) frame.code=4; end
+    record_event(0,frame.code==0,0,0);
+  endtask
+// Integrations can report error exceptions that a pin sample alone cannot classify.
+  typedef enum {GOOD_TX,GOOD_RX,RX_ERROR,TX_ERROR,PASSIVE_ACK_MISS,ARB_LOSS,
+                RX_FLAG_BIT_ERROR,TX_FLAG_BIT_ERROR,RX_LONG_DOMINANT,TX_LONG_DOMINANT,
+                RX_DOMINANT_AFTER_FLAG} confinement_event_e;
+  function automatic void confinement_event(input confinement_event_e kind);
+    if(node_state()==BUS_OFF) return;
+    case(kind)
+      GOOD_TX: record_event(1,1,0,0);
+      GOOD_RX: record_event(0,1,0,0);
+      RX_ERROR: record_event(0,0,0,0);
+      TX_ERROR,TX_FLAG_BIT_ERROR,TX_LONG_DOMINANT:record_event(1,0,0,0);
+      PASSIVE_ACK_MISS:record_event(1,0,0,1);
+      ARB_LOSS:record_event(1,0,1,0);
+      RX_FLAG_BIT_ERROR,RX_LONG_DOMINANT,RX_DOMINANT_AFTER_FLAG:rx_errors+=8;
+    endcase
+  endfunction
+  task automatic fd_run(input int unsigned nominal_ticks,data_ticks);
+    packet f;
+    forever begin
+      if(node_state()==BUS_OFF) recover(nominal_ticks);
+      fd_receive(nominal_ticks,data_ticks,1,f);
+      requests.put(f);
+      if(auto_error_flags && f.code) error_flag(nominal_ticks);
     end
   endtask
 endinterface

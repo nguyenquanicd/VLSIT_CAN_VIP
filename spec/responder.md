@@ -22,11 +22,15 @@ Wire RX to the resolved bus. fd_send is a separate single-sender task for an idl
 
 ## Limits
 
-CAN FD receive, full error confinement and edge resynchronization are pending. This source has no qualification evidence. It is stimulus and observation infrastructure. An external independent RTL implementation remains necessary for qualification.
-
+Choose Classical or FD service before traffic. The sampled timing model is quantized. Exception events and precise fault placement require the bus policy. No ISO conformance claim. See [extension API](extensions.md) for details. No qualification results.
 
 ## Companion API
 
 Run fd_send on a separate idle bus with nominal_ticks and data_ticks sized in reference clocks per bit. The Classical CAN responder uses one reference tick per bit.
 
 Use standalone interface tasks only with the corresponding driver quiescent, reset released and an external timeout. Do not run a second service loop on the same pins.
+
+
+## Extended profile
+
+[CAN FD reception, bit timing, fault states and bus-off recovery](extensions.md). The extended profile documents optional modes beyond the baseline above. Verification is deferred.

@@ -10,3 +10,8 @@ Classical CAN base and extended identifiers, data and remote frames, DLC 0–8, 
 ## Responder extension
 
 Classical CAN acknowledging peer, filtered remote replies, retry budget, error counters and CAN FD transmit framing. [Integration and limitations](spec/responder.md). Verification deferred.
+
+
+## Unreleased extended profile
+
+CAN FD reception, bit timing, fault states and bus-off recovery. See [integration notes](spec/extensions.md).

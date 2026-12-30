@@ -3,7 +3,7 @@
   "tag": "can",
   "protocol": "CAN",
   "scope": "Classical CAN base and extended identifiers, data and remote frames, DLC 0\u20138, CRC-15, stuffing, arbitration loss and ACK, Classical CAN receive with de-stuffing, CRC and delimiter checks",
-  "deferred": "FD receive, bit-level resynchronization, complete error states and bus-off recovery are pending.",
+  "deferred": "Choose Classical or FD service before traffic. The sampled timing model is quantized. Exception events and precise fault placement require the bus policy. No ISO conformance claim.",
   "outputs": {
     "tx": 1
   },
@@ -27,5 +27,6 @@
   },
   "capture": "Start before SOF with a recessive bus. The receiver stays recessive and never acknowledges. Words hold bytes. Responses contain IDE at bit 30, RTR at bit 29 and identifier in bits 28:0, followed by DLC and the observed ACK slot.",
   "responder": "Classical CAN acknowledging peer, filtered remote replies, retry budget, error counters and CAN FD transmit framing",
-  "role_extension": "Active Classical CAN ACK, retries, remote replies and FD frame transmitter"
+  "role_extension": "Active Classical CAN ACK, retries, remote replies and FD frame transmitter",
+  "extensions": "CAN FD reception, bit timing, fault states and bus-off recovery"
 }
