@@ -61,3 +61,7 @@ See [Separate nominal and data sampling for tick-based CAN FD nodes and monitors
 ## Ordered receive filters
 
 See [Filter CAN listen windows with ordered masked receive rules](receive_filters.md). Runtime qualification remains NOT_RUN.
+
+## Receive filters during transmission
+
+See [Classify CAN arbitration winners and background frames during transmission](transmit_receive_filters.md). Runtime qualification remains NOT_RUN.

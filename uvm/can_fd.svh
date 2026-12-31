@@ -48,7 +48,7 @@ class can_fd_item extends uvm_sequence_item;
   bit [4:0] filter_meta,filter_meta_mask;
   bit [3:0] filter_dlc,filter_dlc_mask;
   int unsigned response_limit=4096;
-  int unsigned accepted_indices[$];
+  int unsigned accepted_indices[$],accepted_winner_indices[$];
   longint unsigned idle_samples;
   time started,finished;
 
@@ -93,6 +93,7 @@ class can_fd_item extends uvm_sequence_item;
     `uvm_field_int(filter_dlc_mask,UVM_DEFAULT)
     `uvm_field_int(response_limit,UVM_DEFAULT)
     `uvm_field_queue_int(accepted_indices,UVM_DEFAULT)
+    `uvm_field_queue_int(accepted_winner_indices,UVM_DEFAULT)
     `uvm_field_int(follow_winner,UVM_DEFAULT)
     `uvm_field_int(ack_winner,UVM_DEFAULT)
     `uvm_field_queue_object(winners,UVM_DEFAULT)
@@ -266,23 +267,28 @@ class can_fd_driver extends uvm_driver #(can_fd_item);
   endfunction
   can_responder_pkg::rx_filter active_filter;
   bit receiving_reply;
+  function can_arbitration_rx capture_record(can_responder_pkg::packet frame,
+      int unsigned attempt,loss_index);
+    can_arbitration_rx record=new();
+    record.attempt=attempt; record.loss_index=loss_index;
+    record.identifier=frame.id; record.meta=frame.meta;
+    record.dlc=frame.count; record.decode_status=frame.code;
+    record.ack_level=frame.side.size()?frame.side[0][0]:1'bx;
+    record.payload=new[frame.data.size()];
+    foreach(frame.data[i]) record.payload[i]=frame.data[i][7:0];
+    if(active_filter!=null) record.filter_rule=active_filter.match_index(frame);
+    return record;
+  endfunction
+
   function void drain_background(can_fd_item q);
     q.idle_samples+=vif.idle_samples;
     vif.idle_samples=0;
     while(vif.idle_frames.size()) begin
       can_responder_pkg::packet f=vif.idle_frames.pop_front();
-      can_arbitration_rx w=new("background");
-      w.attempt=q.listen_count?0:(receiving_reply?q.attempts:q.attempts+1);
-      if(active_filter!=null) begin
-        w.filter_rule=active_filter.match_index(f);
-        if(active_filter.accepts(f)) q.accepted_indices.push_back(q.background.size());
-      end
-      w.loss_index='1;
-      w.identifier=f.id; w.meta=f.meta; w.dlc=f.count; w.decode_status=f.code;
-      w.ack_level=f.side.size()?f.side[0][0]:1'bx;
-      w.payload=new[f.data.size()];
-      foreach(f.data[i]) w.payload[i]=f.data[i][7:0];
-      q.background.push_back(w);
+      if(active_filter!=null && active_filter.accepts(f))
+        q.accepted_indices.push_back(q.background.size());
+      q.background.push_back(capture_record(f,q.listen_count?0:
+                              (receiving_reply?q.attempts:q.attempts+1),'1));
     end
   endfunction
   task transmit(can_fd_item q);
@@ -291,8 +297,9 @@ class can_fd_driver extends uvm_driver #(can_fd_item);
     bit after_winner;
     q.initial_tec=vif.tx_errors; q.initial_rec=vif.rx_errors;
     if(q.wait_response && (!q.classical || !q.rtr || q.listen_count ||
-       q.recovery_only || !q.response_limit || q.filter_enabled)) return;
-    if((q.filter_enabled || q.filter_rules.size()) && (!q.listen_count || q.recovery_only)) return;
+       q.recovery_only || !q.response_limit || q.filter_enabled || q.filter_rules.size())) return;
+    if((q.filter_enabled || q.filter_rules.size()) &&
+       (q.recovery_only || !(q.listen_count || q.listen_idle || q.follow_winner))) return;
     if(q.recovery_only || (q.recover_before_send && vif.tx_errors>=256)) begin
       if(vif.tx_errors<256) begin q.outcome=can_fd_item::NOT_BUS_OFF; return; end
       if(!q.recovery_budget) return;
@@ -302,14 +309,14 @@ class can_fd_driver extends uvm_driver #(can_fd_item);
       if(!q.recovered) begin q.outcome=can_fd_item::RECOVERY_TIMEOUT; return; end
       if(q.recovery_only) begin q.outcome=can_fd_item::RECOVERED; return; end
     end
+    if(q.filter_enabled || q.filter_rules.size()) begin
+      active_filter=new();
+      active_filter.rules=q.filter_rules;
+      active_filter.id_value=q.filter_id; active_filter.id_mask=q.filter_id_mask;
+      active_filter.meta_value=q.filter_meta; active_filter.meta_mask=q.filter_meta_mask;
+      active_filter.dlc_value=q.filter_dlc; active_filter.dlc_mask=q.filter_dlc_mask;
+    end
     if(q.listen_count) begin
-      if(q.filter_enabled || q.filter_rules.size()) begin
-        active_filter=new();
-        active_filter.rules=q.filter_rules;
-        active_filter.id_value=q.filter_id; active_filter.id_mask=q.filter_id_mask;
-        active_filter.meta_value=q.filter_meta; active_filter.meta_mask=q.filter_meta_mask;
-        active_filter.dlc_value=q.filter_dlc; active_filter.dlc_mask=q.filter_dlc_mask;
-      end
       vif.seek_bus(vif.rx_nominal_ticks,vif.rx_data_ticks,q.idle_limit,0,1,
                    q.ack_idle,q.known_idle,0,q.listen_count,code,active_filter);
       drain_background(q);
@@ -339,13 +346,9 @@ class can_fd_driver extends uvm_driver #(can_fd_item);
         q.lost_at=vif.lost_at;
         if(vif.last_winner!=null) begin
           can_responder_pkg::packet f=vif.last_winner;
-          can_arbitration_rx w=new();
-          w.attempt=q.attempts; w.loss_index=q.lost_at;
-          w.identifier=f.id; w.meta=f.meta; w.dlc=f.count; w.decode_status=f.code;
-          w.ack_level=f.side.size()?f.side[0][0]:1'bx;
-          w.payload=new[f.data.size()];
-          foreach(f.data[i]) w.payload[i]=f.data[i][7:0];
-          q.winners.push_back(w);
+          if(active_filter!=null && active_filter.accepts(f))
+            q.accepted_winner_indices.push_back(q.winners.size());
+          q.winners.push_back(capture_record(f,q.attempts,q.lost_at));
           after_winner=f.code==0;
         end
       end
@@ -383,7 +386,7 @@ class can_fd_driver extends uvm_driver #(can_fd_item);
       seq_item_port.get_next_item(req);
       req.started=$time; req.attempts=0; req.lost_at=0; req.outcome=can_fd_item::INVALID;
       req.winners.delete(); req.background.delete(); req.idle_samples=0;
-      req.accepted_indices.delete(); req.request_acked=0;
+      req.accepted_indices.delete(); req.accepted_winner_indices.delete(); req.request_acked=0;
       active_filter=null; receiving_reply=0;
       vif.idle_frames.delete(); vif.idle_samples=0;
       saved_listen=vif.listen_idle; saved_ack_idle=vif.ack_idle;

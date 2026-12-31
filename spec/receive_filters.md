@@ -26,3 +26,7 @@ The example ignores standard ID 341h and accepts the remaining standard IDs from
 
 
 Runtime qualification remains NOT_RUN.
+
+## Receive filters during transmission
+
+See [Classify CAN arbitration winners and background frames during transmission](transmit_receive_filters.md). Runtime qualification remains NOT_RUN.

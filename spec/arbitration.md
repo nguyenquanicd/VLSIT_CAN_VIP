@@ -50,3 +50,7 @@ See [Classical transmission and listening windows](listening.md) for data and re
 ## Receive acceptance and RTR replies
 
 See [filtered reception](acceptance.md) for masked frame selection, retained background records and response timeouts.
+
+## Receive filters during transmission
+
+See [Classify CAN arbitration winners and background frames during transmission](transmit_receive_filters.md). Runtime qualification remains NOT_RUN.
