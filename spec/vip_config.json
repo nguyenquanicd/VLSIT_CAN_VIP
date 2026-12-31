@@ -60,10 +60,12 @@
     "can_chain_seq",
     "can_fd_seq",
     "can_fd_recover_seq",
-    "can_fd_listen_seq"
+    "can_fd_listen_seq",
+    "can_rtr_exchange_seq"
   ],
   "monitor_extension": "Classic and FD frame integrity",
   "responder_api": "reply_to",
   "responder_policy": "Filtered remote replies and mixed FD receive",
-  "serial_timing": "CAN FD source and bit-rate transitions"
+  "serial_timing": "CAN FD source and bit-rate transitions",
+  "mixed_acceptance": "Masked identifier, format and DLC acceptance with Classical RTR response matching"
 }

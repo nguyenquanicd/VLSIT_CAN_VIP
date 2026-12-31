@@ -22,7 +22,8 @@ endclass
 class can_fd_item extends uvm_sequence_item;
   typedef enum int {ACKED,INVALID,NO_ACK,LOST_ARBITRATION,OFFLINE,
                     BUS_BUSY,BIT_ERROR,RESET_ABORT,WATCHDOG,
-                    RECOVERED,RECOVERY_TIMEOUT,NOT_BUS_OFF,LISTEN_DONE,LISTEN_TIMEOUT} result_e;
+                    RECOVERED,RECOVERY_TIMEOUT,NOT_BUS_OFF,LISTEN_DONE,LISTEN_TIMEOUT,
+                    RTR_RESPONSE,RTR_TIMEOUT} result_e;
   rand bit [28:0] identifier;
   rand bit ide,brs;
   bit classical,rtr;
@@ -39,6 +40,12 @@ class can_fd_item extends uvm_sequence_item;
   can_arbitration_rx winners[$],background[$];
   bit listen_idle,ack_idle=1,known_idle;
   int unsigned defer_bits,listen_count;
+  bit filter_enabled,wait_response,request_acked;
+  bit [28:0] filter_id,filter_id_mask;
+  bit [4:0] filter_meta,filter_meta_mask;
+  bit [3:0] filter_dlc,filter_dlc_mask;
+  int unsigned response_limit=4096;
+  int unsigned accepted_indices[$];
   longint unsigned idle_samples;
   time started,finished;
 
@@ -71,6 +78,17 @@ class can_fd_item extends uvm_sequence_item;
     `uvm_field_array_int(payload,UVM_DEFAULT)
     `uvm_field_int(idle_limit,UVM_DEFAULT)
     `uvm_field_int(retries,UVM_DEFAULT)
+    `uvm_field_int(filter_enabled,UVM_DEFAULT)
+    `uvm_field_int(wait_response,UVM_DEFAULT)
+    `uvm_field_int(request_acked,UVM_DEFAULT)
+    `uvm_field_int(filter_id,UVM_DEFAULT)
+    `uvm_field_int(filter_id_mask,UVM_DEFAULT)
+    `uvm_field_int(filter_meta,UVM_DEFAULT)
+    `uvm_field_int(filter_meta_mask,UVM_DEFAULT)
+    `uvm_field_int(filter_dlc,UVM_DEFAULT)
+    `uvm_field_int(filter_dlc_mask,UVM_DEFAULT)
+    `uvm_field_int(response_limit,UVM_DEFAULT)
+    `uvm_field_queue_int(accepted_indices,UVM_DEFAULT)
     `uvm_field_int(follow_winner,UVM_DEFAULT)
     `uvm_field_int(ack_winner,UVM_DEFAULT)
     `uvm_field_queue_object(winners,UVM_DEFAULT)
@@ -150,6 +168,15 @@ class can_fd_listen_seq extends can_fd_seq;
   endtask
 endclass
 
+class can_rtr_exchange_seq extends can_fd_seq;
+  `uvm_object_utils(can_rtr_exchange_seq)
+  function new(string name="can_rtr_exchange_seq");
+    super.new(name);
+    command.classical=1; command.rtr=1; command.wait_response=1;
+    command.brs=0; command.ack_idle=1;
+  endfunction
+endclass
+
 class can_fd_driver extends uvm_driver #(can_fd_item);
   `uvm_component_utils(can_fd_driver)
   virtual can_responder_if vif;
@@ -157,13 +184,18 @@ class can_fd_driver extends uvm_driver #(can_fd_item);
   function new(string name,uvm_component parent);
     super.new(name,parent);
   endfunction
+  can_responder_pkg::rx_filter active_filter;
+  bit receiving_reply;
   function void drain_background(can_fd_item q);
     q.idle_samples+=vif.idle_samples;
     vif.idle_samples=0;
     while(vif.idle_frames.size()) begin
       can_responder_pkg::packet f=vif.idle_frames.pop_front();
       can_arbitration_rx w=new("background");
-      w.attempt=q.listen_count?0:q.attempts+1; w.loss_index='1;
+      w.attempt=q.listen_count?0:(receiving_reply?q.attempts:q.attempts+1);
+      if(active_filter!=null && active_filter.accepts(f))
+        q.accepted_indices.push_back(q.background.size());
+      w.loss_index='1;
       w.identifier=f.id; w.meta=f.meta; w.dlc=f.count; w.decode_status=f.code;
       w.ack_level=f.side.size()?f.side[0][0]:1'bx;
       w.payload=new[f.data.size()];
@@ -176,6 +208,9 @@ class can_fd_driver extends uvm_driver #(can_fd_item);
     int unsigned code;
     bit after_winner;
     q.initial_tec=vif.tx_errors; q.initial_rec=vif.rx_errors;
+    if(q.wait_response && (!q.classical || !q.rtr || q.listen_count ||
+       q.recovery_only || !q.response_limit || q.filter_enabled)) return;
+    if(q.filter_enabled && (!q.listen_count || q.recovery_only)) return;
     if(q.recovery_only || (q.recover_before_send && vif.tx_errors>=256)) begin
       if(vif.tx_errors<256) begin q.outcome=can_fd_item::NOT_BUS_OFF; return; end
       if(!q.recovery_budget) return;
@@ -186,8 +221,14 @@ class can_fd_driver extends uvm_driver #(can_fd_item);
       if(q.recovery_only) begin q.outcome=can_fd_item::RECOVERED; return; end
     end
     if(q.listen_count) begin
-      vif.listen_window(vif.rx_nominal_ticks,vif.rx_data_ticks,q.idle_limit,
-                        q.listen_count,q.ack_idle,q.known_idle,code);
+      if(q.filter_enabled) begin
+        active_filter=new();
+        active_filter.id_value=q.filter_id; active_filter.id_mask=q.filter_id_mask;
+        active_filter.meta_value=q.filter_meta; active_filter.meta_mask=q.filter_meta_mask;
+        active_filter.dlc_value=q.filter_dlc; active_filter.dlc_mask=q.filter_dlc_mask;
+      end
+      vif.seek_bus(vif.rx_nominal_ticks,vif.rx_data_ticks,q.idle_limit,0,1,
+                   q.ack_idle,q.known_idle,0,q.listen_count,code,active_filter);
       drain_background(q);
       case(code)
         0:q.outcome=can_fd_item::LISTEN_DONE;
@@ -225,6 +266,25 @@ class can_fd_driver extends uvm_driver #(can_fd_item);
           after_winner=f.code==0;
         end
       end
+      if(code==0 && q.wait_response) begin
+        // fd_send already consumed EOF and the three intermission bits.
+        // SOF may be dominant at this exact boundary.
+        q.request_acked=1; receiving_reply=1;
+        active_filter=new();
+        active_filter.id_value=q.identifier; active_filter.id_mask='1;
+        active_filter.meta_value={2'b00,q.ide,2'b00};
+        active_filter.meta_mask=5'b11100;
+        active_filter.dlc_value=q.dlc; active_filter.dlc_mask='1;
+        vif.seek_bus(vif.rx_nominal_ticks,vif.rx_data_ticks,q.response_limit,0,1,
+                     q.ack_idle,0,0,1,code,active_filter,1);
+        drain_background(q);
+        case(code)
+          0:q.outcome=can_fd_item::RTR_RESPONSE;
+          5:q.outcome=can_fd_item::RTR_TIMEOUT;
+          default:q.outcome=can_fd_item::result_e'(code);
+        endcase
+        return;
+      end
       if(code==0 || q.attempts>q.retries) return;
     end
   endtask
@@ -240,6 +300,8 @@ class can_fd_driver extends uvm_driver #(can_fd_item);
       seq_item_port.get_next_item(req);
       req.started=$time; req.attempts=0; req.lost_at=0; req.outcome=can_fd_item::INVALID;
       req.winners.delete(); req.background.delete(); req.idle_samples=0;
+      req.accepted_indices.delete(); req.request_acked=0;
+      active_filter=null; receiving_reply=0;
       vif.idle_frames.delete(); vif.idle_samples=0;
       saved_listen=vif.listen_idle; saved_ack_idle=vif.ack_idle;
       saved_known=vif.known_idle; saved_defer=vif.defer_bits;

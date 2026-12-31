@@ -89,3 +89,7 @@ See [CAN fault confinement and recovery](spec/confinement.md) for sampled error 
 ## Mixed CAN operation
 
 See [Classical transmission and listening windows](spec/listening.md) for data and remote frames, receive-only commands and optional reception while waiting to transmit.
+
+## Receive acceptance and RTR replies
+
+See [filtered reception](spec/acceptance.md) for masked frame selection, retained background records and response timeouts.

@@ -20,6 +20,19 @@ package can_responder_pkg;
       return i<side.size()?side[i]:0;
     endfunction
   endclass
+  // Acceptance controls delivery counts only. The decoder and ACK policy
+  // still see every frame, including unmatched and invalid traffic.
+  class rx_filter;
+    bit [28:0] id_value,id_mask;
+    bit [4:0] meta_value,meta_mask;
+    bit [3:0] dlc_value,dlc_mask;
+    function bit accepts(packet f);
+      if(f==null || f.code!=0) return 0;
+      return ((f.id^id_value)&id_mask)==0 &&
+             ((f.meta^meta_value)&meta_mask)==0 &&
+             ((f.count^dlc_value)&dlc_mask)==0;
+    endfunction
+  endclass
 endpackage
 
 interface can_responder_if  (
@@ -689,14 +702,15 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
 
   task automatic seek_bus(input int unsigned nominal_ticks,data_ticks,budget,
       input bit after_frame,listen,acknowledge,initial_idle,
-      input int unsigned guard_bits,wanted,output int unsigned result);
+      input int unsigned guard_bits,wanted,output int unsigned result,
+    input rx_filter accept_rule=null,input bit at_boundary=0);
     longint unsigned run,required;
     int unsigned threshold,received;
     bit established;
     result=1; link.tx=1; sampling_fast=0;
     if(!budget || !nominal_ticks || !data_ticks) return;
     if(node_state()==BUS_OFF) begin result=4; return; end
-    established=initial_idle && rx===1;
+    established=at_boundary || (initial_idle && rx===1);
     threshold=after_frame?2:10;
     required=after_frame?3:(node_state()==ERROR_PASSIVE?19:11);
     if(retry_boundary && flag_finished==$realtime && rx===1) begin
@@ -725,7 +739,8 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
         link.tx=1; sampling_fast=0;
         if(fd_source_running) idle_frames.push_back(f);
         else notify_request(f);
-        received++;
+        if(accept_rule==null) received++;
+        else if(accept_rule.accepts(f)) received++;
         if(f.code && acknowledge && auto_error_flags) report_fault(nominal_ticks);
         if(wanted && received>=wanted) begin result=0; return; end
         run=0; established=0;

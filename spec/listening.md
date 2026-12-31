@@ -8,7 +8,7 @@ A single can_fd_source owns the resolved bus connection. Use its sequencer for a
 | classical=1, rtr=0, brs=0 | Classical data | min(DLC,8) |
 | classical=1, rtr=1, brs=0 | Classical remote request | zero, DLC retained |
 
-Set classical and rtr before randomizing. Both identifier widths use the shared arbitration, retry, ACK and fault handling. Classical frames include CRC-15 in dynamic stuffing. An RTR completion reports link status only. It does not match a later data response. Direct fd_send and fd_retry accept trailing classical and rtr switches, both defaulting to zero.
+Set classical and rtr before randomizing. Both identifier widths use the shared arbitration, retry, ACK and fault handling. Classical frames include CRC-15 in dynamic stuffing. By default RTR completion reports link status only. Set wait_response or use can_rtr_exchange_seq for a matching receive window. Direct fd_send and fd_retry accept trailing classical and rtr switches, both defaulting to zero.
 
 ## Receiving
 
@@ -44,3 +44,7 @@ Set classical and rtr before randomizing. Both identifier widths use the shared 
 ~~~
 
 The example requires other nodes for traffic and ACK. Windows end with the command and do not cover gaps between commands. Functional qualification remains pending.
+
+## Receive acceptance and RTR replies
+
+See [filtered reception](acceptance.md) for masked frame selection, retained background records and response timeouts.
