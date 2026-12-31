@@ -33,3 +33,7 @@ The example schedules indices 2, 1, 0 and 3 if no abort occurs. Configure timing
 ~~~
 
 Runtime qualification remains NOT_RUN.
+
+## Ordered receive filters
+
+See [Filter CAN listen windows with ordered masked receive rules](receive_filters.md). Runtime qualification remains NOT_RUN.

@@ -3,6 +3,7 @@
 class can_arbitration_rx extends uvm_object;
   int unsigned attempt,loss_index,identifier,meta,dlc,decode_status;
   logic ack_level;
+  int filter_rule=-1;
   byte unsigned payload[];
   `uvm_object_utils_begin(can_arbitration_rx)
     `uvm_field_int(attempt,UVM_DEFAULT)
@@ -12,6 +13,7 @@ class can_arbitration_rx extends uvm_object;
     `uvm_field_int(dlc,UVM_DEFAULT)
     `uvm_field_int(decode_status,UVM_DEFAULT)
     `uvm_field_int(ack_level,UVM_DEFAULT)
+    `uvm_field_int(filter_rule,UVM_DEFAULT)
     `uvm_field_array_int(payload,UVM_DEFAULT)
   `uvm_object_utils_end
   function new(string name="can_arbitration_rx");
@@ -41,6 +43,7 @@ class can_fd_item extends uvm_sequence_item;
   bit listen_idle,ack_idle=1,known_idle;
   int unsigned defer_bits,listen_count;
   bit filter_enabled,wait_response,request_acked;
+  can_responder_pkg::rx_rule_t filter_rules[$];
   bit [28:0] filter_id,filter_id_mask;
   bit [4:0] filter_meta,filter_meta_mask;
   bit [3:0] filter_dlc,filter_dlc_mask;
@@ -79,6 +82,7 @@ class can_fd_item extends uvm_sequence_item;
     `uvm_field_int(idle_limit,UVM_DEFAULT)
     `uvm_field_int(retries,UVM_DEFAULT)
     `uvm_field_int(filter_enabled,UVM_DEFAULT)
+    `uvm_field_queue_int(filter_rules,UVM_DEFAULT)
     `uvm_field_int(wait_response,UVM_DEFAULT)
     `uvm_field_int(request_acked,UVM_DEFAULT)
     `uvm_field_int(filter_id,UVM_DEFAULT)
@@ -269,8 +273,10 @@ class can_fd_driver extends uvm_driver #(can_fd_item);
       can_responder_pkg::packet f=vif.idle_frames.pop_front();
       can_arbitration_rx w=new("background");
       w.attempt=q.listen_count?0:(receiving_reply?q.attempts:q.attempts+1);
-      if(active_filter!=null && active_filter.accepts(f))
-        q.accepted_indices.push_back(q.background.size());
+      if(active_filter!=null) begin
+        w.filter_rule=active_filter.match_index(f);
+        if(active_filter.accepts(f)) q.accepted_indices.push_back(q.background.size());
+      end
       w.loss_index='1;
       w.identifier=f.id; w.meta=f.meta; w.dlc=f.count; w.decode_status=f.code;
       w.ack_level=f.side.size()?f.side[0][0]:1'bx;
@@ -286,7 +292,7 @@ class can_fd_driver extends uvm_driver #(can_fd_item);
     q.initial_tec=vif.tx_errors; q.initial_rec=vif.rx_errors;
     if(q.wait_response && (!q.classical || !q.rtr || q.listen_count ||
        q.recovery_only || !q.response_limit || q.filter_enabled)) return;
-    if(q.filter_enabled && (!q.listen_count || q.recovery_only)) return;
+    if((q.filter_enabled || q.filter_rules.size()) && (!q.listen_count || q.recovery_only)) return;
     if(q.recovery_only || (q.recover_before_send && vif.tx_errors>=256)) begin
       if(vif.tx_errors<256) begin q.outcome=can_fd_item::NOT_BUS_OFF; return; end
       if(!q.recovery_budget) return;
@@ -297,8 +303,9 @@ class can_fd_driver extends uvm_driver #(can_fd_item);
       if(q.recovery_only) begin q.outcome=can_fd_item::RECOVERED; return; end
     end
     if(q.listen_count) begin
-      if(q.filter_enabled) begin
+      if(q.filter_enabled || q.filter_rules.size()) begin
         active_filter=new();
+        active_filter.rules=q.filter_rules;
         active_filter.id_value=q.filter_id; active_filter.id_mask=q.filter_id_mask;
         active_filter.meta_value=q.filter_meta; active_filter.meta_mask=q.filter_meta_mask;
         active_filter.dlc_value=q.filter_dlc; active_filter.dlc_mask=q.filter_dlc_mask;

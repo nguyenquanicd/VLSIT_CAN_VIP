@@ -22,11 +22,33 @@ package can_responder_pkg;
   endclass
   // Acceptance controls delivery counts only. The decoder and ACK policy
   // still see every frame, including unmatched and invalid traffic.
+  typedef struct packed {
+    bit [28:0] id_value,id_mask;
+    bit [4:0] meta_value,meta_mask;
+    bit [3:0] dlc_value,dlc_mask;
+    bit deliver;
+  } rx_rule_t;
+
   class rx_filter;
+    rx_rule_t rules[$];
+    function int match_index(packet f);
+      if(f==null || f.code!=0) return -1;
+      foreach(rules[i]) begin
+        if(((f.id^rules[i].id_value)&rules[i].id_mask)==0 &&
+           ((f.meta^rules[i].meta_value)&rules[i].meta_mask)==0 &&
+           ((f.count^rules[i].dlc_value)&rules[i].dlc_mask)==0) return i;
+      end
+      return -1;
+    endfunction
     bit [28:0] id_value,id_mask;
     bit [4:0] meta_value,meta_mask;
     bit [3:0] dlc_value,dlc_mask;
     function bit accepts(packet f);
+      if(rules.size()) begin
+        int index;
+        index=match_index(f);
+        return index>=0 && rules[index].deliver;
+      end
       if(f==null || f.code!=0) return 0;
       return ((f.id^id_value)&id_mask)==0 &&
              ((f.meta^meta_value)&meta_mask)==0 &&

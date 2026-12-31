@@ -97,3 +97,7 @@ Use [can_mailbox_seq](spec/mailbox.md) to schedule mixed Classical, RTR and FD t
 ## Dual-rate sampling
 
 See [Separate nominal and data sampling for tick-based CAN FD nodes and monitors](spec/dual_sampling.md). Runtime qualification remains NOT_RUN.
+
+## Ordered receive filters
+
+See [Filter CAN listen windows with ordered masked receive rules](spec/receive_filters.md). Runtime qualification remains NOT_RUN.
