@@ -177,6 +177,82 @@ class can_rtr_exchange_seq extends can_fd_seq;
   endfunction
 endclass
 
+// Local pending requests compete only within a contiguous transmit group.
+// Reception and bus-off recovery are explicit ordering barriers.
+class can_mailbox_seq extends uvm_sequence #(can_fd_item);
+  `uvm_object_utils(can_mailbox_seq)
+  can_fd_item pending[$],completed[$];
+  int unsigned order[$],failed[$],unissued[$];
+  bit priority_order=1,stop_on_error=1,exclusive=1;
+  function new(string name="can_mailbox_seq");
+    super.new(name);
+  endfunction
+
+  static function bit barrier(can_fd_item q);
+    return q.recovery_only || q.listen_count!=0;
+  endfunction
+
+  // Standard RTR ties SRR, then dominant IDE wins. Equal arbitration
+  // fields retain submission order, including Classical versus FD data.
+  static function bit [31:0] arbitration_key(can_fd_item q);
+    if(q.ide) return {q.identifier[28:18],2'b11,q.identifier[17:0],q.rtr};
+    return {q.identifier[10:0],q.rtr,1'b0,19'b0};
+  endfunction
+
+  virtual task body();
+    can_fd_item batch[$];
+    bit hold_lock;
+    int unsigned first;
+    completed.delete(); order.delete(); failed.delete(); unissued.delete();
+    hold_lock=exclusive;
+    foreach(pending[i]) begin
+      can_fd_item snapshot;
+      if(pending[i]==null) begin
+        `uvm_fatal("CAN_MAILBOX","Null request")
+        return;
+      end
+      if(!$cast(snapshot,pending[i].clone())) begin
+        `uvm_fatal("CAN_MAILBOX","Cannot snapshot request")
+        return;
+      end
+      batch.push_back(snapshot);
+      unissued.push_back(i);
+    end
+    if(!batch.size()) return;
+    if(priority_order) begin
+      first=0;
+      foreach(batch[i]) begin
+        int j;
+        if(barrier(batch[i])) begin first=i+1; continue; end
+        j=i;
+        while(j>first) begin
+          if(arbitration_key(batch[unissued[j-1]])<=arbitration_key(batch[i])) break;
+          unissued[j]=unissued[j-1];
+          j--;
+        end
+        unissued[j]=i;
+      end
+    end
+    if(hold_lock) lock();
+    while(unissued.size()) begin
+      int unsigned index;
+      can_fd_item q;
+      index=unissued.pop_front();
+      q=batch[index];
+      start_item(q);
+      finish_item(q);
+      completed.push_back(q); order.push_back(index);
+      if(!(q.outcome inside {can_fd_item::ACKED,can_fd_item::RTR_RESPONSE,
+                             can_fd_item::LISTEN_DONE,can_fd_item::RECOVERED})) begin
+        failed.push_back(index);
+        if(stop_on_error || q.outcome inside {can_fd_item::RESET_ABORT,can_fd_item::WATCHDOG})
+          break;
+      end
+    end
+    if(hold_lock) unlock();
+  endtask
+endclass
+
 class can_fd_driver extends uvm_driver #(can_fd_item);
   `uvm_component_utils(can_fd_driver)
   virtual can_responder_if vif;

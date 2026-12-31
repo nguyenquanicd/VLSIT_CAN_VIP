@@ -44,3 +44,7 @@ See [filtered reception](acceptance.md) for masked frame selection, retained bac
 ## Mixed-bus remote replies
 
 See [automatic RTR replies](mixed_rtr.md) for per-ID, format and DLC rules on a mixed CAN receiver.
+
+## Local CAN arbitration
+
+Use [can_mailbox_seq](mailbox.md) to schedule mixed Classical, RTR and FD traffic with receive and recovery barriers. Runtime qualification remains NOT_RUN.

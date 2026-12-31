@@ -48,3 +48,7 @@ The example requires other nodes for traffic and ACK. Windows end with the comma
 ## Receive acceptance and RTR replies
 
 See [filtered reception](acceptance.md) for masked frame selection, retained background records and response timeouts.
+
+## Local CAN arbitration
+
+Use [can_mailbox_seq](mailbox.md) to schedule mixed Classical, RTR and FD traffic with receive and recovery barriers. Runtime qualification remains NOT_RUN.
