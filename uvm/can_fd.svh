@@ -202,8 +202,7 @@ class can_mailbox_seq extends uvm_sequence #(can_fd_item);
   // Standard RTR ties SRR, then dominant IDE wins. Equal arbitration
   // fields retain submission order, including Classical versus FD data.
   static function bit [31:0] arbitration_key(can_fd_item q);
-    if(q.ide) return {q.identifier[28:18],2'b11,q.identifier[17:0],q.rtr};
-    return {q.identifier[10:0],q.rtr,1'b0,19'b0};
+    return can_responder_pkg::arbitration_key(q.identifier,q.ide,q.rtr);
   endfunction
 
   virtual task body();

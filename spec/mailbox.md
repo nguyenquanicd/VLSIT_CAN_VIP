@@ -41,3 +41,7 @@ See [Filter CAN listen windows with ordered masked receive rules](receive_filter
 ## Receive filters during transmission
 
 See [Classify CAN arbitration winners and background frames during transmission](transmit_receive_filters.md). Runtime qualification remains NOT_RUN.
+
+## RTR reply arbitration priority
+
+See [Schedule pending CAN RTR replies by optional arbitration priority](rtr_priority.md). Runtime qualification remains NOT_RUN.

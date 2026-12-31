@@ -35,3 +35,7 @@ rtr_capacity includes the active reply. When full, the newest matching request i
 After each attempted reply, rtr_finished signals an update to last_rtr_ticket and last_rtr_status. Correlate the ticket with the observed request. Status follows fd_retry, with zero for an acknowledged send. rtr_sent and rtr_failed count terminal results. rtr_cancelled counts discarded queued work. No additional receive packet is fabricated for local completion.
 
 For the requester see [filtered reception and remote requests](acceptance.md). Runtime qualification remains NOT_RUN.
+
+## RTR reply arbitration priority
+
+See [Schedule pending CAN RTR replies by optional arbitration priority](rtr_priority.md). Runtime qualification remains NOT_RUN.

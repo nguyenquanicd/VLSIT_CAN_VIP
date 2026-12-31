@@ -23,6 +23,7 @@ The example classifies a range disjoint from the dedicated response identifier.
     seq.command.follow_winner=1;
     rule.id_value=29'h100;
     rule.id_mask=29'h700;
+    rule.deliver=1;
     seq.command.filter_rules='{rule};
     seq.start(node.sequencer);
     if(seq.command.outcome==can_fd_item::RTR_RESPONSE) begin
@@ -35,3 +36,7 @@ The example classifies a range disjoint from the dedicated response identifier.
 
 
 Runtime qualification remains NOT_RUN.
+
+## RTR reply arbitration priority
+
+See [Schedule pending CAN RTR replies by optional arbitration priority](rtr_priority.md). Runtime qualification remains NOT_RUN.

@@ -12,7 +12,7 @@ Set filter_enabled on a can_fd_listen_seq command. Each mask bit set to one requ
 | filter_meta | filter_meta_mask | FD, RTR, IDE, BRS and ESI in descending order from bit 4 |
 | filter_dlc | filter_dlc_mask | Four-bit wire DLC before payload length conversion |
 
-An enabled filter with all masks clear accepts every successfully decoded frame. With filtering disabled the original listen_count includes failed decodes. The driver stores all completed decodes in background. For filtered reception accepted_indices contains the zero-based positions of matching frames in arrival order. LISTEN_TIMEOUT preserves partial results. Filtering is valid only for standalone reception. Use ack_idle to choose whether to participate in ACK even for unmatched frames.
+An enabled filter with all masks clear accepts every successfully decoded frame. With filtering disabled the original listen_count includes failed decodes. The driver stores all completed decodes in background. For filtered reception accepted_indices contains the zero-based positions of matching frames in arrival order. LISTEN_TIMEOUT preserves partial results. Filtering also applies to enabled reception paths during transmission and to the RTR response window. Use ack_idle to choose whether to participate in ACK even for unmatched frames.
 
 ## Request a Classical data frame
 
@@ -63,3 +63,7 @@ See [automatic RTR replies](mixed_rtr.md) for per-ID, format and DLC rules on a 
 ## RTR receive classification
 
 See [Keep CAN receive classification active during RTR exchanges](rtr_filters.md). Runtime qualification remains NOT_RUN.
+
+## RTR reply arbitration priority
+
+See [Schedule pending CAN RTR replies by optional arbitration priority](rtr_priority.md). Runtime qualification remains NOT_RUN.

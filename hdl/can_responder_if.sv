@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 package can_responder_pkg;
   timeunit 1ns; timeprecision 1ps;
+  // Dominant arbitration bits compare before recessive bits.
+  function automatic bit [31:0] arbitration_key(input bit [28:0] identifier,
+      input bit ide,rtr);
+    if(ide) return {identifier[28:18],2'b11,identifier[17:0],rtr};
+    return {identifier[10:0],rtr,1'b0,19'b0};
+  endfunction
+
   class packet;
     longint unsigned ticket;
     int unsigned epoch;
@@ -490,6 +497,7 @@ interface can_responder_if  (
   typedef bit [33:0] rtr_key_t;
   packet rtr_rules[rtr_key_t],rtr_pending[$];
   int unsigned rtr_capacity=0,rtr_search_limit=256;
+  bit rtr_priority_order=0;
   longint unsigned rtr_matches,rtr_overflow,rtr_sent,rtr_failed,rtr_cancelled;
   longint unsigned last_rtr_ticket;
   int unsigned last_rtr_status;
@@ -767,16 +775,26 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
     int unsigned result;
     after_frame=1; at_idle=0;
     while(rtr_pending.size()) begin
+      int selected;
+      selected=0;
       if(node_state()==BUS_OFF) begin
         rtr_cancelled+=rtr_pending.size(); rtr_pending.delete(); return;
       end
-      reply=rtr_pending[0];
+      if(rtr_priority_order) begin
+        bit [31:0] best,key;
+        best=arbitration_key(rtr_pending[0].id[28:0],rtr_pending[0].meta[2],0);
+        for(int i=1;i<rtr_pending.size();i++) begin
+          key=arbitration_key(rtr_pending[i].id[28:0],rtr_pending[i].meta[2],0);
+          if(key<best) begin best=key; selected=i; end
+        end
+      end
+      reply=rtr_pending[selected];
       // fd_send includes the final intermission on success. A freshly
       // decoded request or arbitration winner still needs its intermission.
       known_idle=at_idle;
       fd_retry(reply,reply.meta[2],0,nominal_ticks,data_ticks,
                rtr_search_limit,result,after_frame,1,0);
-      void'(rtr_pending.pop_front());
+      rtr_pending.delete(selected);
       last_rtr_status=result; last_rtr_ticket=reply.ticket;
       if(result) rtr_failed++; else rtr_sent++;
       at_idle=result==0;

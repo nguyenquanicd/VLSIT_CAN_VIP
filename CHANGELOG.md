@@ -109,3 +109,7 @@ See [Classify CAN arbitration winners and background frames during transmission]
 ## RTR receive classification
 
 See [Keep CAN receive classification active during RTR exchanges](spec/rtr_filters.md). Runtime qualification remains NOT_RUN.
+
+## RTR reply arbitration priority
+
+See [Schedule pending CAN RTR replies by optional arbitration priority](spec/rtr_priority.md). Runtime qualification remains NOT_RUN.
