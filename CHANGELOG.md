@@ -85,3 +85,7 @@ See [Classical transmission and listening windows](spec/listening.md) for data a
 ## Receive acceptance and RTR replies
 
 See [filtered reception](spec/acceptance.md) for masked frame selection, retained background records and response timeouts.
+
+## Mixed-bus remote replies
+
+See [automatic RTR replies](spec/mixed_rtr.md) for per-ID, format and DLC rules on a mixed CAN receiver.

@@ -21,6 +21,13 @@ class can_responder extends uvm_component;
   function bit reply_to(can_responder_pkg::packet request,response);
     return vif.reply_to(request,response);
   endfunction
+  function bit set_rtr_reply(int unsigned identifier,bit ide,int unsigned dlc,
+                             logic [7:0] payload[$]);
+    return vif.set_rtr_reply(identifier,ide,dlc,payload);
+  endfunction
+  function bit remove_rtr_reply(int unsigned identifier,bit ide,int unsigned dlc);
+    return vif.remove_rtr_reply(identifier,ide,dlc);
+  endfunction
   task run_phase(uvm_phase phase);
     can_responder_pkg::packet p;
     fork

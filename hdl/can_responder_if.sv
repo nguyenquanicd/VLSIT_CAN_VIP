@@ -450,10 +450,25 @@ interface can_responder_if  (
     if(auto_error_flags) report_fault(nominal_ticks);
   endtask
 
+  // Exact RTR filters for the continuously listening mixed-rate node.
+  // An entry is persistent. Snapshot payload and ticket at successful decode.
+  typedef bit [33:0] rtr_key_t;
+  packet rtr_rules[rtr_key_t],rtr_pending[$];
+  int unsigned rtr_capacity=0,rtr_search_limit=256;
+  longint unsigned rtr_matches,rtr_overflow,rtr_sent,rtr_failed,rtr_cancelled;
+  longint unsigned last_rtr_ticket;
+  int unsigned last_rtr_status;
+  event rtr_finished;
+
+  bit listen_idle,ack_idle=1,known_idle;
+  int unsigned defer_bits,idle_samples;
+  packet idle_frames[$];
+
   task automatic idle();
     link.idle(); link.ack_enabled=1; tx_errors=0; rx_errors=0;
     recovery_samples=0; recovery_groups=0; recovery_run=0;
     retry_boundary=0;
+    rtr_cancelled+=rtr_pending.size(); rtr_pending.delete();
     active_flags=0; passive_flags=0; flag_errors=0; long_dominant_events=0;
     sampling_fast=0;
   endtask
@@ -493,6 +508,10 @@ interface can_responder_if  (
   int unsigned rx_nominal_ticks=1,rx_data_ticks=1;
   task automatic serve();
     if(running || fd_source_running) $fatal(1,"CAN node already active");
+    if(rtr_capacity) begin
+      if(!mixed_fd_rx || !rtr_search_limit) $fatal(1,"RTR table requires mixed receive and a search budget");
+      listen_idle=1; ack_idle=1; follow_winner=1; ack_winner=1;
+    end
     running=1;
     idle();
     forever begin
@@ -669,6 +688,68 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
       RX_FLAG_BIT_ERROR,RX_LONG_DOMINANT,RX_DOMINANT_AFTER_FLAG:rx_errors+=8;
     endcase
   endfunction
+  function automatic bit set_rtr_reply(input int unsigned identifier,input bit ide,
+      input int unsigned dlc,input logic [7:0] payload[$]);
+    packet response;
+    if(identifier>(ide?29'h1fffffff:11'h7ff) || dlc>15 ||
+       payload.size()!=(dlc>8?8:dlc)) return 0;
+    response=new(); response.id=identifier; response.count=dlc;
+    response.meta[2]=ide;
+    foreach(payload[i]) begin
+      if($isunknown(payload[i])) return 0;
+      response.data.push_back(payload[i]);
+    end
+    rtr_rules[{ide,identifier[28:0],dlc[3:0]}]=response;
+    return 1;
+  endfunction
+
+  function automatic bit remove_rtr_reply(input int unsigned identifier,input bit ide,
+      input int unsigned dlc);
+    rtr_key_t key;
+    if(identifier>(ide?29'h1fffffff:11'h7ff) || dlc>15) return 0;
+    key={ide,identifier[28:0],dlc[3:0]};
+    if(!rtr_rules.exists(key)) return 0;
+    rtr_rules.delete(key); return 1;
+  endfunction
+
+  function automatic void enqueue_rtr(input packet f);
+    rtr_key_t key;
+    packet response;
+    if(!running || !mixed_fd_rx || !rtr_capacity || f.code || f.meta[4:3]!=2'b01)
+      return;
+    key={f.meta[2],f.id[28:0],f.count[3:0]};
+    if(!rtr_rules.exists(key)) return;
+    rtr_matches++;
+    if(rtr_pending.size()>=rtr_capacity) begin rtr_overflow++; return; end
+    response=new rtr_rules[key];
+    response.ticket=f.ticket; response.epoch=f.epoch;
+    rtr_pending.push_back(response);
+  endfunction
+
+  task automatic drain_rtr(input int unsigned nominal_ticks,data_ticks);
+    packet reply;
+    bit after_frame,at_idle;
+    int unsigned result;
+    after_frame=1; at_idle=0;
+    while(rtr_pending.size()) begin
+      if(node_state()==BUS_OFF) begin
+        rtr_cancelled+=rtr_pending.size(); rtr_pending.delete(); return;
+      end
+      reply=rtr_pending[0];
+      // fd_send includes the final intermission on success. A freshly
+      // decoded request or arbitration winner still needs its intermission.
+      known_idle=at_idle;
+      fd_retry(reply,reply.meta[2],0,nominal_ticks,data_ticks,
+               rtr_search_limit,result,after_frame,1,0);
+      void'(rtr_pending.pop_front());
+      last_rtr_status=result; last_rtr_ticket=reply.ticket;
+      if(result) rtr_failed++; else rtr_sent++;
+      at_idle=result==0;
+      after_frame=result==3 && last_winner!=null && last_winner.code==0;
+      ->rtr_finished;
+    end
+  endtask
+
   task automatic fd_run(input int unsigned nominal_ticks,data_ticks);
     packet f;
     forever begin
@@ -676,13 +757,11 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
       fd_receive(nominal_ticks,data_ticks,1,f);
       notify_request(f);
       if(auto_error_flags && f.code) report_fault(nominal_ticks);
+      if(rtr_pending.size()) drain_rtr(nominal_ticks,data_ticks);
     end
   endtask
   // Optional reception during the nominal idle search. The standalone
   // interface publishes directly. A UVM owner drains the per-call log.
-  bit listen_idle,ack_idle=1,known_idle;
-  int unsigned defer_bits,idle_samples;
-  packet idle_frames[$];
   task automatic search_bit(input int unsigned ticks,input bit eligible,output logic level);
     bit falling;
     // Synchronize to SOF even when the request began between bit boundaries.
@@ -785,6 +864,7 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
     last_ticket++;
     q.ticket=last_ticket; q.epoch=reset_epoch;
     q.needs_reply=reactive;
+    enqueue_rtr(q);
     snapshot=new q;
     if(reactive) issued[q.ticket]=snapshot;
     requests.put(snapshot);

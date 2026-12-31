@@ -92,3 +92,7 @@ See [CAN fault confinement and recovery](confinement.md) for sampled error flags
 ## Mixed CAN operation
 
 See [Classical transmission and listening windows](listening.md) for data and remote frames, receive-only commands and optional reception while waiting to transmit.
+
+## Mixed-bus remote replies
+
+See [automatic RTR replies](mixed_rtr.md) for per-ID, format and DLC rules on a mixed CAN receiver.

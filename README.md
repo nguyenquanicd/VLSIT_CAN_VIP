@@ -97,3 +97,7 @@ See [filtered reception](spec/acceptance.md) for masked frame selection, retaine
 ## Base pin checks
 
 See the [property inventory](spec/pin_checks.md) for strict_pins configuration, signal assumptions and runtime status.
+
+## Mixed-bus remote replies
+
+See [automatic RTR replies](spec/mixed_rtr.md) for per-ID, format and DLC rules on a mixed CAN receiver.

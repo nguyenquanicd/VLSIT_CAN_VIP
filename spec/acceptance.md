@@ -55,3 +55,7 @@ First collect two standard FD frames with BRS in the identifier range 240h throu
 ~~~
 
 Runtime qualification remains deferred.
+
+## Mixed-bus remote replies
+
+See [automatic RTR replies](mixed_rtr.md) for per-ID, format and DLC rules on a mixed CAN receiver.
