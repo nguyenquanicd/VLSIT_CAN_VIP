@@ -62,6 +62,15 @@ interface can_responder_if  (
 
   typedef enum {ERROR_ACTIVE,ERROR_PASSIVE,BUS_OFF} node_state_e;
   int unsigned sjw=1,sample_percent=75;
+  int unsigned data_sample_percent=0;
+  // All ones inherits the nominal tick adjustment. Zero disables correction.
+  int unsigned data_sjw_ticks='1;
+  function automatic int unsigned sample_tick(input int unsigned ticks,input bit fast);
+    int unsigned pct;
+    pct=(fast && data_sample_percent)?data_sample_percent:sample_percent;
+    if(!pct || pct>=100 || !ticks) $fatal(1,"Invalid CAN tick sample point");
+    return 64'(ticks)*pct/100;
+  endfunction
   bit auto_error_flags=0;
   function automatic node_state_e node_state();
     if(tx_errors>=256) return BUS_OFF;
@@ -215,6 +224,7 @@ interface can_responder_if  (
   task automatic sample_fd(input int ticks,output logic v,
       input bit brs_slot=0,input int next_ticks=0);
     int sp,lim,phase;
+    int unsigned jump;
     logic last;
     bit adjusted;
     if(nominal_ns>0 && data_ns>0) begin
@@ -251,15 +261,16 @@ interface can_responder_if  (
       end
       return;
     end
-    lim=ticks; sp=ticks*sample_percent/100;
+    lim=ticks; sp=sample_tick(ticks,sampling_fast);
+    jump=(sampling_fast && data_sjw_ticks!='1)?data_sjw_ticks:sjw;
     if(sp>=ticks) sp=ticks-1;
     adjusted=0; last=rx;
     for(int i=0;i<lim;i++) begin
       if(!adjusted && last===1 && rx===0 && ticks>2) begin
-        if(i<sp) begin
-          phase=i<sjw?i:sjw; lim+=phase; sp+=phase;
+        if(i<=sp) begin
+          phase=i<jump?i:jump; lim+=phase; sp+=phase;
         end else begin
-          phase=lim-i<sjw?lim-i:sjw; lim-=phase;
+          phase=lim-i<jump?lim-i:jump; lim-=phase;
           if(lim<=i) break;
         end
         adjusted=1;
@@ -267,8 +278,10 @@ interface can_responder_if  (
       if(i==sp) begin
         if(!sp) #1ps;
         v=rx;
-        if(next_ticks && (!brs_slot || v===1))
-          lim=i+next_ticks-(next_ticks*sample_percent/100);
+        if(next_ticks && (!brs_slot || v===1)) begin
+          lim=i+next_ticks-sample_tick(next_ticks,brs_slot);
+          adjusted=1;
+        end
       end
       last=rx; link.tick();
     end
@@ -373,10 +386,10 @@ interface can_responder_if  (
         else #(duration-point);
       end else begin
         int ticks,point;
-        ticks=fast?data_ticks:nominal_ticks; point=ticks*sample_percent/100;
+        ticks=fast?data_ticks:nominal_ticks; point=sample_tick(ticks,fast);
         if(!point) #1ps;
         repeat(point) link.tick(); observed=rx;
-        if(brs && i==rate_index_coded) repeat(data_ticks-data_ticks*sample_percent/100) link.tick();
+        if(brs && i==rate_index_coded) repeat(data_ticks-sample_tick(data_ticks,1)) link.tick();
         else repeat(ticks-point) link.tick();
       end
       if(follow_winner && i<=last_arbitration_bit) sampled.push_back(observed);

@@ -442,7 +442,7 @@ class can_fd_source extends uvm_agent;
          driver.vif.data_sample<=0 || driver.vif.data_sample>=1)))
       `uvm_fatal("CAN_FD","Invalid real-time sampling configuration")
     if(!driver.watchdog || !driver.vif.rx_nominal_ticks || !driver.vif.rx_data_ticks ||
-       driver.vif.sample_percent==0 || driver.vif.sample_percent>=100)
+       driver.vif.sample_percent==0 || driver.vif.sample_percent>=100 || driver.vif.data_sample_percent>=100)
       `uvm_fatal("CAN_FD","Invalid tick timing or watchdog")
   endfunction
   function void connect_phase(uvm_phase phase);

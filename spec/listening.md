@@ -52,3 +52,7 @@ See [filtered reception](acceptance.md) for masked frame selection, retained bac
 ## Local CAN arbitration
 
 Use [can_mailbox_seq](mailbox.md) to schedule mixed Classical, RTR and FD traffic with receive and recovery barriers. Runtime qualification remains NOT_RUN.
+
+## Dual-rate sampling
+
+See [Separate nominal and data sampling for tick-based CAN FD nodes and monitors](dual_sampling.md). Runtime qualification remains NOT_RUN.

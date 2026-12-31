@@ -27,3 +27,7 @@ Static compilation only. Runtime qualification is deferred.
 ## Mixed CAN operation
 
 See [Classical transmission and listening windows](listening.md) for data and remote frames, receive-only commands and optional reception while waiting to transmit.
+
+## Dual-rate sampling
+
+See [Separate nominal and data sampling for tick-based CAN FD nodes and monitors](dual_sampling.md). Runtime qualification remains NOT_RUN.

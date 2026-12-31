@@ -43,3 +43,7 @@ The decoder computes CRC15 from the destuffed classic body. For FD it includes t
 ## CAN FD source and bit-rate transitions
 
 See [timing, ownership and UVM example](serial_timing.md).
+
+## Dual-rate sampling
+
+See [Separate nominal and data sampling for tick-based CAN FD nodes and monitors](dual_sampling.md). Runtime qualification remains NOT_RUN.

@@ -15,6 +15,7 @@ class can_transfer extends uvm_sequence_item;
   logic acknowledged;
   logic [20:0] crc;
   int unsigned stuff_count;
+  longint unsigned late_ticks,early_ticks;
   logic [3:0] stuff_code;
   string reason;
   `uvm_object_utils(can_transfer)
@@ -30,6 +31,7 @@ class can_transfer extends uvm_sequence_item;
     aborted_by_reset=source.aborted_by_reset;
     malformed=source.malformed;
     start_cycle=source.start_cycle;
+    late_ticks=source.late_ticks; early_ticks=source.early_ticks;
     words=source.words;
     identifier=source.identifier;
     dlc=source.dlc;
@@ -102,6 +104,8 @@ class can_transfer extends uvm_sequence_item;
     recorder.record_field("crc",crc,$bits(crc),UVM_HEX);
     recorder.record_field("stuff_count",stuff_count,$bits(stuff_count),UVM_HEX);
     recorder.record_field("stuff_code",stuff_code,$bits(stuff_code),UVM_HEX);
+    recorder.record_field("late_ticks",late_ticks,64,UVM_DEC);
+    recorder.record_field("early_ticks",early_ticks,64,UVM_DEC);
     recorder.record_string("reason",reason);
   endfunction
   function new(string name="can_transfer");
@@ -188,11 +192,12 @@ class can_monitor extends uvm_monitor;
 
   transfer_t frame;
   logic raw[$],previous;
-  int sample_in,remaining,period,header,body_end,run,tail,crc_width,crc_bits,idle_run;
+  int sample_in,remaining,period,header,body_end,run,tail,crc_width,crc_bits;
+  longint unsigned idle_run;
   bit previous_bit,expect_final_stuff;
   function void flush_decoder();
 
-    frame=null; previous=1; idle_run=11;
+    frame=null; previous=1; idle_run=64'd3*cfg.nominal_ticks;
   endfunction
 
   function int bytes_for(logic [3:0] code,bit fd);
@@ -202,7 +207,13 @@ class can_monitor extends uvm_monitor;
       13:return 32; 14:return 48; 15:return 64; default:return code;
     endcase
   endfunction
-  bit sampled_bit;
+  bit sampled_bit,corrected,fast_phase;
+  function void begin_bit();
+    fast_phase=frame.brs===1 && tail<=1;
+    period=fast_phase?cfg.data_ticks:cfg.nominal_ticks;
+    sample_in=cfg.sample_tick(fast_phase);
+    sampled_bit=0; corrected=0; remaining=period;
+  endfunction
   bit wire_body[$];
   function void check_integrity();
     bit [20:0] residue,poly;
@@ -298,35 +309,57 @@ class can_monitor extends uvm_monitor;
     logic level;
     level=p.rx;
     if(frame==null) begin
-      if(level===1) idle_run++;
-      if(level!==0 || previous!==1 || idle_run<3) begin
+      if(level===1 && idle_run<64'd3*cfg.nominal_ticks) idle_run++;
+      if(level!==0 || previous!==1 || idle_run<64'd3*cfg.nominal_ticks) begin
         previous=level; if(level!==1) idle_run=0;
         return;
       end
       frame=begin_transfer("can_frame");
       frame.fd=0; frame.brs=0; frame.esi=0; frame.remote_frame=0; frame.identifier=0; frame.crc=0;
       frame.stuff_code=0; frame.stuff_count=0;
-      sampled_bit=0; period=cfg.nominal_ticks; remaining=period; raw.delete(); wire_body.delete(); run=0;
+      raw.delete(); wire_body.delete(); run=0;
       header=0; tail=0; crc_bits=0; body_end=0; expect_final_stuff=0;
+      begin_bit();
+    end else if(!corrected && previous===1 && level===0 && remaining<period && period>2) begin
+      int unsigned jump,adjust;
+      jump=fast_phase?cfg.data_sjw_ticks:cfg.nominal_sjw_ticks;
+      if(!sampled_bit) begin
+        // A late transition extends the pre-sample segment.
+        adjust=period-remaining;
+        if(adjust>jump) adjust=jump;
+        period+=adjust; remaining+=adjust; sample_in+=adjust;
+        frame.late_ticks+=adjust;
+      end else begin
+        // The current tick belongs to the next bit if adjustment consumes
+        // all remaining ticks. Keep this sample for that new bit.
+        adjust=remaining;
+        if(adjust>jump) adjust=jump;
+        remaining-=adjust; frame.early_ticks+=adjust;
+        if(!remaining) begin_bit();
+      end
+      corrected=1;
     end
     previous=level;
-    sample_in=(period*cfg.sample_percent)/100;
-    if(sample_in>=period) sample_in=period-1;
     if(!sampled_bit && period-remaining==sample_in) begin
       bit was_fast;
       sampled_bit=1; was_fast=frame.brs;
       take_bit(level);
       if(frame!=null) begin
         if(!was_fast && frame.brs)
-          remaining=cfg.data_ticks-cfg.data_ticks*cfg.sample_percent/100;
+          begin
+            remaining=cfg.data_ticks-cfg.sample_tick(1);
+            corrected=1;
+          end
         else if(was_fast && tail==2)
-          remaining=cfg.nominal_ticks-cfg.nominal_ticks*cfg.sample_percent/100;
+          begin
+            remaining=cfg.nominal_ticks-cfg.sample_tick(0);
+            corrected=1;
+          end
       end
     end
     remaining--;
     if(remaining<=0 && frame!=null) begin
-      period=frame.brs && tail<=1?cfg.data_ticks:cfg.nominal_ticks;
-      sampled_bit=0; remaining=period;
+      begin_bit();
     end
   endfunction
 endclass
