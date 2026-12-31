@@ -11,4 +11,15 @@ interface can_checker(
     !tx || !rx || $changed(tx));
   c_can_fault_condition: cover property (@(posedge clk) disable iff (rst_n!==1'b1)
      (1));
- endinterface
+
+  // Opt in before releasing reset. These checks assume connected pins.
+  bit strict_pins=0;
+  a_can_bus: assert property (@(posedge clk) disable iff (rst_n!==1'b1 || !strict_pins)
+    (1) |-> (!$isunknown(rx))) else $error("CAN_PIN_BUS");
+  c_can_bus_trigger: cover property (@(posedge clk) disable iff (rst_n!==1'b1 || !strict_pins)
+    (1));
+  a_can_dominant: assert property (@(posedge clk) disable iff (rst_n!==1'b1 || !strict_pins)
+    (!tx) |-> (rx===0)) else $error("CAN_PIN_DOMINANT");
+  c_can_dominant_trigger: cover property (@(posedge clk) disable iff (rst_n!==1'b1 || !strict_pins)
+    (!tx));
+endinterface

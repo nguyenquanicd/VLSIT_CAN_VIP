@@ -93,3 +93,7 @@ See [Classical transmission and listening windows](spec/listening.md) for data a
 ## Receive acceptance and RTR replies
 
 See [filtered reception](spec/acceptance.md) for masked frame selection, retained background records and response timeouts.
+
+## Base pin checks
+
+See the [property inventory](spec/pin_checks.md) for strict_pins configuration, signal assumptions and runtime status.
