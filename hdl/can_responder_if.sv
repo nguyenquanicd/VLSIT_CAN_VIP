@@ -8,6 +8,21 @@ package can_responder_pkg;
     return {identifier[10:0],rtr,1'b0,19'b0};
   endfunction
 
+  typedef struct packed {
+    int unsigned no_ack,lost_arbitration,bit_error;
+  } retry_budget_t;
+
+  function automatic bit admit_retry(input int unsigned cause,input retry_budget_t budget,
+      ref retry_budget_t used);
+    case(cause)
+      2: if(used.no_ack<budget.no_ack) begin used.no_ack++; return 1; end
+      3: if(used.lost_arbitration<budget.lost_arbitration) begin used.lost_arbitration++; return 1; end
+      6: if(used.bit_error<budget.bit_error) begin used.bit_error++; return 1; end
+      default: ;
+    endcase
+    return 0;
+  endfunction
+
   class packet;
     longint unsigned ticket;
     int unsigned epoch;
@@ -88,6 +103,7 @@ interface can_responder_if  (
   assign link.rx=rx;
   assign tx=link.tx;
   int unsigned filter_mask=0,filter_id=0,retry_limit=3,tx_errors,rx_errors;
+  retry_budget_t timed_retry_budget='1,timed_retry_admissions;
 
   typedef enum {ERROR_ACTIVE,ERROR_PASSIVE,BUS_OFF} node_state_e;
   int unsigned sjw=1,sample_percent=75;
@@ -897,10 +913,12 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
       input int unsigned nominal_ticks,data_ticks,idle_limit,output int unsigned result,
       input bit after_winner=0,classical=0,rtr=0);
     bit ack;
+    retry_budget_t budget;
     idle_frames.delete(); idle_samples=0;
+    timed_retry_admissions='0; budget=timed_retry_budget;
     result=1;
     if(!idle_limit || !nominal_ticks || !data_ticks || !valid_frame(frame,ide,brs,classical,rtr)) return;
-    for(int i=0;i<=retry_limit;i++) begin
+    for(int unsigned i=0;;i++) begin
       seek_bus(nominal_ticks,data_ticks,idle_limit,after_winner,listen_idle,ack_idle,
                known_idle && !i && !after_winner,defer_bits,0,result);
       if(result) return;
@@ -908,6 +926,7 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
       if(ack) begin result=0; return; end
       after_winner=arbitration_lost && last_winner!=null && last_winner.code==0;
       result=arbitration_lost?3:tx_bit_error?6:2;
+      if(i>=retry_limit || !admit_retry(result,budget,timed_retry_admissions)) return;
     end
   endtask
 

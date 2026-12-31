@@ -39,3 +39,7 @@ For the requester see [filtered reception and remote requests](acceptance.md). R
 ## RTR reply arbitration priority
 
 See [Schedule pending CAN RTR replies by optional arbitration priority](rtr_priority.md). Runtime qualification remains NOT_RUN.
+
+## Per-cause CAN retry budgets
+
+See [Budget CAN timing-aware retries separately by failure cause](retry_budgets.md). Runtime qualification remains NOT_RUN.

@@ -32,6 +32,7 @@ class can_fd_item extends uvm_sequence_item;
   rand bit [3:0] dlc;
   rand byte unsigned payload[];
   int unsigned idle_limit=512,retries=0;
+  can_responder_pkg::retry_budget_t retry_budget='1,retry_admissions;
   int unsigned attempts,lost_at,tx_errors,rx_errors;
   int unsigned initial_tec,initial_rec,recovery_groups,recovery_run;
   longint unsigned recovery_budget=4096,recovery_samples;
@@ -82,6 +83,8 @@ class can_fd_item extends uvm_sequence_item;
     `uvm_field_array_int(payload,UVM_DEFAULT)
     `uvm_field_int(idle_limit,UVM_DEFAULT)
     `uvm_field_int(retries,UVM_DEFAULT)
+    `uvm_field_int(retry_budget,UVM_DEFAULT)
+    `uvm_field_int(retry_admissions,UVM_DEFAULT)
     `uvm_field_int(filter_enabled,UVM_DEFAULT)
     `uvm_field_queue_int(filter_rules,UVM_DEFAULT)
     `uvm_field_int(wait_response,UVM_DEFAULT)
@@ -377,7 +380,8 @@ class can_fd_driver extends uvm_driver #(can_fd_item);
         endcase
         return;
       end
-      if(code==0 || q.attempts>q.retries) return;
+      if(code==0 || q.attempts>q.retries ||
+         !can_responder_pkg::admit_retry(code,q.retry_budget,q.retry_admissions)) return;
     end
   endtask
   task run_phase(uvm_phase phase);
@@ -393,7 +397,7 @@ class can_fd_driver extends uvm_driver #(can_fd_item);
       req.started=$time; req.attempts=0; req.lost_at=0; req.outcome=can_fd_item::INVALID;
       req.winners.delete(); req.background.delete(); req.idle_samples=0;
       req.accepted_indices.delete(); req.accepted_winner_indices.delete(); req.request_acked=0;
-      req.response_index='1;
+      req.response_index='1; req.retry_admissions='0;
       active_filter=null; receiving_reply=0;
       vif.idle_frames.delete(); vif.idle_samples=0;
       saved_listen=vif.listen_idle; saved_ack_idle=vif.ack_idle;

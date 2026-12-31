@@ -54,3 +54,7 @@ See [filtered reception](acceptance.md) for masked frame selection, retained bac
 ## Receive filters during transmission
 
 See [Classify CAN arbitration winners and background frames during transmission](transmit_receive_filters.md). Runtime qualification remains NOT_RUN.
+
+## Per-cause CAN retry budgets
+
+See [Budget CAN timing-aware retries separately by failure cause](retry_budgets.md). Runtime qualification remains NOT_RUN.

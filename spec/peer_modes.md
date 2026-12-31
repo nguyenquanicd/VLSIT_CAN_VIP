@@ -31,3 +31,7 @@ See [CAN fault confinement and recovery](confinement.md) for sampled error flags
 ## Mixed CAN operation
 
 See [Classical transmission and listening windows](listening.md) for data and remote frames, receive-only commands and optional reception while waiting to transmit.
+
+## Per-cause CAN retry budgets
+
+See [Budget CAN timing-aware retries separately by failure cause](retry_budgets.md). Runtime qualification remains NOT_RUN.

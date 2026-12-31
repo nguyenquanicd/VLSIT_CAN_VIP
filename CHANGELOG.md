@@ -113,3 +113,7 @@ See [Keep CAN receive classification active during RTR exchanges](spec/rtr_filte
 ## RTR reply arbitration priority
 
 See [Schedule pending CAN RTR replies by optional arbitration priority](spec/rtr_priority.md). Runtime qualification remains NOT_RUN.
+
+## Per-cause CAN retry budgets
+
+See [Budget CAN timing-aware retries separately by failure cause](spec/retry_budgets.md). Runtime qualification remains NOT_RUN.
