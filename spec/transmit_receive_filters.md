@@ -1,10 +1,10 @@
 # Classify received CAN frames during transmission
 
-A transmit item can use filter_rules or the legacy filter_enabled fields when listen_idle or follow_winner is enabled. The same masks and first-match semantics apply as in [ordered receive filters](receive_filters.md). Each decoded frame retains its record whether accepted or rejected. The filter classifies received traffic independently of transmission.
+A transmit item can use filter_rules or the legacy filter_enabled fields when listen_idle, follow_winner or wait_response is enabled. The same masks and first-match semantics apply as in [ordered receive filters](receive_filters.md). Each decoded frame retains its record whether accepted or rejected. The filter classifies received traffic independently of transmission.
 
-For listen_idle, accepted_indices points into background. For follow_winner, accepted_winner_indices points into winners. Every record retains its attempt number, diagnostics and matched rule index. These index queues are empty when no filter is configured. A record captured after a failed arbitration attempt can be accepted while the original frame is still pending for retry.
+For listen_idle, accepted_indices points into background. For follow_winner, accepted_winner_indices points into winners. Every record retains its attempt number, diagnostics and matched rule index. Without a custom filter, the RTR response window uses the dedicated response matcher for accepted_indices. A record captured after a failed arbitration attempt can be accepted while the original frame is still pending for retry.
 
-ACK policy, arbitration results, TEC and REC updates, and retry decisions still use the bus events. Filters remain separate from the dedicated RTR response matcher. A request using wait_response cannot use a custom receive filter, and recovery-only items do not accept filters.
+ACK policy, arbitration results, TEC and REC updates, and retry decisions still use the bus events. Filters remain separate from the dedicated RTR response matcher. A request using wait_response may classify traffic with a custom filter. Recovery-only items still exclude receive filters.
 
 The example sends an FD frame through a mailbox sequence. It marks received standard frames in 100h through 1FFh while listening before transmission or following the winning transmitter.
 
@@ -27,3 +27,7 @@ The example sends an FD frame through a mailbox sequence. It marks received stan
 
 
 Runtime qualification remains NOT_RUN.
+
+## RTR receive classification
+
+See [Keep CAN receive classification active during RTR exchanges](rtr_filters.md). Runtime qualification remains NOT_RUN.

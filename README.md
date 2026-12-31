@@ -117,3 +117,7 @@ See [Filter CAN listen windows with ordered masked receive rules](spec/receive_f
 ## Receive filters during transmission
 
 See [Classify CAN arbitration winners and background frames during transmission](spec/transmit_receive_filters.md). Runtime qualification remains NOT_RUN.
+
+## RTR receive classification
+
+See [Keep CAN receive classification active during RTR exchanges](spec/rtr_filters.md). Runtime qualification remains NOT_RUN.

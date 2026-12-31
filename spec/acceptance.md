@@ -20,7 +20,7 @@ can_rtr_exchange_seq initializes classical, rtr and wait_response, disables BRS 
 
 After an acknowledged request the driver sets request_acked and starts receiving at the end of intermission without releasing the sequencer grant. It stops at the first successfully decoded Classical data frame with exactly matching identifier, IDE and raw DLC. Pre-transmit background traffic and arbitration winners cannot satisfy the request. CAN has no transaction tag, so another matching publication during this window is indistinguishable from a solicited reply.
 
-* RTR_RESPONSE identifies the data at background[accepted_indices[0]]. The attempt number matches the successful send.
+* RTR_RESPONSE identifies the data at background[response_index]. The attempt number matches the successful send.
 * RTR_TIMEOUT indicates an acknowledged request with no match before the search budget expired. No automatic retransmission follows this timeout. Unmatched records remain available.
 * Transmission failures retain their original outcomes. A reset or watchdog can interrupt either phase. Check outcome before using the data. Each new grant clears previous results.
 * Set response_limit to a positive number of nominal search samples. idle_limit still applies before each transmit attempt. Frame bodies and error signaling consume watchdog time outside the search budget. Size the driver watchdog for the entire operation.
@@ -48,7 +48,7 @@ First collect two standard FD frames with BRS in the identifier range 240h throu
     ask.command.retries=2; ask.command.response_limit=4096;
     ask.start(node.sequencer);
     if(ask.command.outcome==can_fd_item::RTR_RESPONSE) begin
-      int i=ask.command.accepted_indices[0];
+      int i=ask.command.response_index;
       $display("Classical reply %p",ask.command.background[i].payload);
     end
   endtask
@@ -59,3 +59,7 @@ Runtime qualification remains deferred.
 ## Mixed-bus remote replies
 
 See [automatic RTR replies](mixed_rtr.md) for per-ID, format and DLC rules on a mixed CAN receiver.
+
+## RTR receive classification
+
+See [Keep CAN receive classification active during RTR exchanges](rtr_filters.md). Runtime qualification remains NOT_RUN.

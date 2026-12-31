@@ -30,3 +30,7 @@ Runtime qualification remains NOT_RUN.
 ## Receive filters during transmission
 
 See [Classify CAN arbitration winners and background frames during transmission](transmit_receive_filters.md). Runtime qualification remains NOT_RUN.
+
+## RTR receive classification
+
+See [Keep CAN receive classification active during RTR exchanges](rtr_filters.md). Runtime qualification remains NOT_RUN.

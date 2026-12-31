@@ -43,6 +43,7 @@ class can_fd_item extends uvm_sequence_item;
   bit listen_idle,ack_idle=1,known_idle;
   int unsigned defer_bits,listen_count;
   bit filter_enabled,wait_response,request_acked;
+  int unsigned response_index='1;
   can_responder_pkg::rx_rule_t filter_rules[$];
   bit [28:0] filter_id,filter_id_mask;
   bit [4:0] filter_meta,filter_meta_mask;
@@ -85,6 +86,7 @@ class can_fd_item extends uvm_sequence_item;
     `uvm_field_queue_int(filter_rules,UVM_DEFAULT)
     `uvm_field_int(wait_response,UVM_DEFAULT)
     `uvm_field_int(request_acked,UVM_DEFAULT)
+    `uvm_field_int(response_index,UVM_DEFAULT)
     `uvm_field_int(filter_id,UVM_DEFAULT)
     `uvm_field_int(filter_id_mask,UVM_DEFAULT)
     `uvm_field_int(filter_meta,UVM_DEFAULT)
@@ -297,9 +299,9 @@ class can_fd_driver extends uvm_driver #(can_fd_item);
     bit after_winner;
     q.initial_tec=vif.tx_errors; q.initial_rec=vif.rx_errors;
     if(q.wait_response && (!q.classical || !q.rtr || q.listen_count ||
-       q.recovery_only || !q.response_limit || q.filter_enabled || q.filter_rules.size())) return;
+       q.recovery_only || !q.response_limit)) return;
     if((q.filter_enabled || q.filter_rules.size()) &&
-       (q.recovery_only || !(q.listen_count || q.listen_idle || q.follow_winner))) return;
+       (q.recovery_only || !(q.listen_count || q.listen_idle || q.follow_winner || q.wait_response))) return;
     if(q.recovery_only || (q.recover_before_send && vif.tx_errors>=256)) begin
       if(vif.tx_errors<256) begin q.outcome=can_fd_item::NOT_BUS_OFF; return; end
       if(!q.recovery_budget) return;
@@ -353,19 +355,24 @@ class can_fd_driver extends uvm_driver #(can_fd_item);
         end
       end
       if(code==0 && q.wait_response) begin
+        can_responder_pkg::rx_filter reply_filter;
         // fd_send already consumed EOF and the three intermission bits.
         // SOF may be dominant at this exact boundary.
         q.request_acked=1; receiving_reply=1;
-        active_filter=new();
-        active_filter.id_value=q.identifier; active_filter.id_mask='1;
-        active_filter.meta_value={2'b00,q.ide,2'b00};
-        active_filter.meta_mask=5'b11100;
-        active_filter.dlc_value=q.dlc; active_filter.dlc_mask='1;
+        reply_filter=new();
+        reply_filter.id_value=q.identifier; reply_filter.id_mask='1;
+        reply_filter.meta_value={2'b00,q.ide,2'b00};
+        reply_filter.meta_mask=5'b11100;
+        reply_filter.dlc_value=q.dlc; reply_filter.dlc_mask='1;
+        if(active_filter==null) active_filter=reply_filter;
         vif.seek_bus(vif.rx_nominal_ticks,vif.rx_data_ticks,q.response_limit,0,1,
-                     q.ack_idle,0,0,1,code,active_filter,1);
+                     q.ack_idle,0,0,1,code,reply_filter,1);
         drain_background(q);
         case(code)
-          0:q.outcome=can_fd_item::RTR_RESPONSE;
+          0:begin
+            q.response_index=q.background.size()-1;
+            q.outcome=can_fd_item::RTR_RESPONSE;
+          end
           5:q.outcome=can_fd_item::RTR_TIMEOUT;
           default:q.outcome=can_fd_item::result_e'(code);
         endcase
@@ -387,6 +394,7 @@ class can_fd_driver extends uvm_driver #(can_fd_item);
       req.started=$time; req.attempts=0; req.lost_at=0; req.outcome=can_fd_item::INVALID;
       req.winners.delete(); req.background.delete(); req.idle_samples=0;
       req.accepted_indices.delete(); req.accepted_winner_indices.delete(); req.request_acked=0;
+      req.response_index='1;
       active_filter=null; receiving_reply=0;
       vif.idle_frames.delete(); vif.idle_samples=0;
       saved_listen=vif.listen_idle; saved_ack_idle=vif.ack_idle;
