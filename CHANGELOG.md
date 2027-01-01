@@ -121,3 +121,7 @@ See [Budget CAN timing-aware retries separately by failure cause](spec/retry_bud
 ## Mixed CAN RTR reply tickets
 
 See [Ticketed Classical RTR replies on a mixed CAN bus](spec/mixed_rtr_tickets.md). Runtime qualification remains NOT_RUN.
+
+## CAN FD transmitter delay compensation
+
+Added automatic loop-delay measurement, manual offset, multi-bit SSP scheduling, and UVM transmit diagnostics. Added FD transmitter tolerance for a second CRC delimiter bit before ACK. [Integration](spec/transmitter_delay_compensation.md). Runtime qualification deferred.

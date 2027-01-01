@@ -8,6 +8,8 @@ package can_responder_pkg;
     return {identifier[10:0],rtr,1'b0,19'b0};
   endfunction
 
+  typedef enum {TDC_DISABLED,TDC_MANUAL,TDC_AUTOMATIC} tdc_mode_t;
+
   typedef struct packed {
     int unsigned no_ack,lost_arbitration,bit_error;
   } retry_budget_t;
@@ -145,7 +147,96 @@ interface can_responder_if  (
   endfunction
   realtime nominal_ns=0,data_ns=0,nominal_sjw_ns=0,data_sjw_ns=0;
   realtime previous_fall=-1;
-  always @(negedge rx) previous_fall=$realtime;
+  tdc_mode_t tdc_mode=TDC_DISABLED;
+  realtime tdc_offset_ns,tdc_manual_delay_ns,tdc_filter_ns;
+  realtime tdc_delay_ns,tdc_ssp_ns,tdc_started;
+  bit tdc_measuring,tdc_valid,tdc_config_error;
+  int unsigned tdc_comparisons;
+
+  always @(negedge rx or negedge rst_n) begin
+    if(rst_n!==1) begin
+      previous_fall=-1;
+      tdc_measuring=0;
+    end else begin
+      previous_fall=$realtime;
+      if(tdc_measuring && rx===0 && $realtime-tdc_started+tdc_offset_ns>=tdc_filter_ns) begin
+        tdc_delay_ns=$realtime-tdc_started;
+        tdc_measuring=0;
+      end
+    end
+  end
+
+  function automatic bit configure_tx_tdc(input tdc_mode_t mode,input realtime offset_ns=0,
+      input realtime manual_delay_ns=0,filter_ns=0);
+    if(!(mode inside {TDC_DISABLED,TDC_MANUAL,TDC_AUTOMATIC}) ||
+       offset_ns<0 || manual_delay_ns<0 || filter_ns<0) return 0;
+    if(mode!=TDC_DISABLED && offset_ns<0.001) return 0;
+    tdc_mode=mode; tdc_offset_ns=offset_ns;
+    tdc_manual_delay_ns=manual_delay_ns; tdc_filter_ns=filter_ns;
+    return 1;
+  endfunction
+
+  function automatic void clear_tdc_observations();
+    tdc_measuring=0; tdc_valid=0; tdc_config_error=0;
+    tdc_comparisons=0; tdc_delay_ns=0; tdc_ssp_ns=0;
+  endfunction
+
+  function automatic bit tdc_timing_valid();
+    return nominal_ns*nominal_sample>=0.001 && nominal_ns*(1.0-nominal_sample)>=0.001 &&
+           data_ns*data_sample>=0.001 && data_ns*(1.0-data_sample)>=0.001 &&
+           tdc_offset_ns>=0.001 && tdc_offset_ns<data_ns &&
+           (tdc_mode!=TDC_MANUAL || tdc_manual_delay_ns+tdc_offset_ns<6.0*data_ns);
+  endfunction
+
+  typedef struct {
+    realtime due;
+    bit expected;
+    int unsigned position;
+  } tdc_sample_t;
+  typedef tdc_sample_t tdc_queue_t[$];
+
+  function automatic realtime tdc_quantize(input realtime ns);
+    return $floor(ns*1000.0+0.5)/1000.0;
+  endfunction
+
+  // Drain all comparisons due in this interval while leaving the TX bit
+  // period intact, even when a comparison belongs to an earlier bit.
+  task automatic tdc_wait(input realtime duration,ref tdc_queue_t pending,
+      output bit mismatch,output int unsigned failed_position);
+    realtime deadline,delay_ns;
+    tdc_sample_t entry;
+    mismatch=0; failed_position=0;
+    deadline=tdc_quantize($realtime+duration);
+    while(pending.size() && pending[0].due<=deadline) begin
+      entry=pending.pop_front();
+      delay_ns=tdc_quantize(entry.due-$realtime);
+      if(delay_ns>0.0) #(delay_ns);
+      tdc_comparisons++;
+      if(!mismatch && rx!==entry.expected) begin
+        mismatch=1; failed_position=entry.position;
+      end
+    end
+    delay_ns=tdc_quantize(deadline-$realtime);
+    if(delay_ns>0.0) #(delay_ns);
+  endtask
+
+  task automatic tdc_bit(input bit expected,input int unsigned position,
+      ref tdc_queue_t pending,ref bit late_error,ref int unsigned late_position,
+      output bit mismatch,output int unsigned failed_position);
+    tdc_sample_t entry;
+    realtime point;
+    point=tdc_quantize(data_ns*data_sample);
+    link.tx=expected;
+    entry='{tdc_quantize($realtime+tdc_ssp_ns),expected,position};
+    pending.push_back(entry);
+    tdc_wait(point,pending,mismatch,failed_position);
+    if(late_error || mismatch) begin
+      if(late_error) failed_position=late_position;
+      mismatch=1;
+      #(nominal_ns*(1.0-nominal_sample));
+    end else
+      tdc_wait(tdc_quantize(data_ns)-point,pending,late_error,late_position);
+  endtask
   task automatic bit_wait(input int count,ticks,input bit fast);
     if(nominal_ns>0 && data_ns>0) #(count*(fast?data_ns:nominal_ns));
     else repeat(count*ticks) link.tick();
@@ -355,13 +446,29 @@ interface can_responder_if  (
     bit raw[$],coded[$],prev,feedback;
     bit [3:0] dlc,sbc;
     bit [20:0] crc,poly;
-    int width,stuffs,streak,rate_index,rate_index_coded,base_tail;
+    int width,stuffs,streak,rate_index,rate_index_coded,res_index_coded,base_tail;
+    int unsigned failed_position,late_position;
+    bit use_tdc,mismatch,late_error;
+    tdc_queue_t pending;
     bit arbitration_slot[int],arbitration_stuff[int];
     int last_arbitration_bit;
     wire_prefix_t sampled;
     last_winner=null;
-    ack=0; dlc=frame.count; arbitration_lost=0; tx_bit_error=0; lost_at=0;
+    ack=0; arbitration_lost=0; tx_bit_error=0; lost_at=0;
+    clear_tdc_observations();
     if(tx_errors>=256 || !valid_frame(frame,ide,brs,classical,rtr) || !nominal_ticks || !data_ticks) return;
+    dlc=frame.count;
+    late_error=0; late_position=0;
+    use_tdc=!classical && brs && tdc_mode!=TDC_DISABLED;
+    if(use_tdc && !tdc_timing_valid()) begin
+      tdc_config_error=1;
+      return;
+    end
+    if(use_tdc && tdc_mode==TDC_MANUAL) begin
+      tdc_delay_ns=tdc_manual_delay_ns;
+      tdc_ssp_ns=tdc_quantize(tdc_delay_ns+tdc_offset_ns);
+      tdc_valid=1;
+    end
     raw.push_back(0);
     for(int j=10;j>=0;j--) raw.push_back(frame.id[j+(ide?18:0)]);
     raw.push_back(ide || rtr); raw.push_back(ide);
@@ -403,6 +510,7 @@ interface can_responder_if  (
         last_arbitration_bit=coded.size();
       end
       if(i==rate_index) rate_index_coded=coded.size();
+      if(!classical && i==rate_index-1) res_index_coded=coded.size();
       coded.push_back(raw[i]); streak=raw[i]==prev?streak+1:1; prev=raw[i];
     end
     if(classical) begin
@@ -422,11 +530,32 @@ interface can_responder_if  (
       logic observed;
       bit fast;
       fast=brs && i>rate_index_coded;
+      if(use_tdc && fast) begin
+        tdc_bit(coded[i],i,pending,late_error,late_position,mismatch,failed_position);
+        if(mismatch) begin fail_tx(failed_position,nominal_ticks); return; end
+        continue;
+      end
+      if(use_tdc && tdc_mode==TDC_AUTOMATIC && i==res_index_coded) begin
+        tdc_started=$realtime; tdc_measuring=1;
+      end
       link.tx=coded[i];
       if(nominal_ns>0 && data_ns>0) begin
-        realtime duration,point;
+        realtime duration,point,filter_wait;
         duration=fast?data_ns:nominal_ns; point=duration*(fast?data_sample:nominal_sample);
-        #(point); observed=rx;
+        filter_wait=tdc_filter_ns-tdc_offset_ns;
+        if(tdc_measuring && filter_wait>0.0 && filter_wait<point) begin
+          #(filter_wait);
+          if(tdc_measuring && rx===0) begin
+            tdc_delay_ns=$realtime-tdc_started; tdc_measuring=0;
+          end
+          #(point-filter_wait);
+        end else #(point);
+        observed=rx;
+        if(use_tdc && tdc_mode==TDC_AUTOMATIC && i==res_index_coded) begin
+          tdc_ssp_ns=tdc_quantize(tdc_delay_ns+tdc_offset_ns);
+          tdc_valid=!tdc_measuring && tdc_ssp_ns<6.0*data_ns;
+          tdc_measuring=0;
+        end
         if(brs && i==rate_index_coded) #(data_ns*(1.0-data_sample));
         else #(duration-point);
       end else begin
@@ -436,6 +565,9 @@ interface can_responder_if  (
         repeat(point) link.tick(); observed=rx;
         if(brs && i==rate_index_coded) repeat(data_ticks-sample_tick(data_ticks,1)) link.tick();
         else repeat(ticks-point) link.tick();
+      end
+      if(use_tdc && i==res_index_coded && !tdc_valid) begin
+        fail_tx(i,nominal_ticks); return;
       end
       if(follow_winner && i<=last_arbitration_bit) sampled.push_back(observed);
       if(observed!==coded[i]) begin
@@ -464,26 +596,49 @@ interface can_responder_if  (
       sampling_fast=brs;
       if(!classical) for(int i=0;i<width+4;i++) begin
         if(i%4==0) begin
-          expected=!link.tx; link.tx=expected;
-          sample_fd(ticks,observed);
-          if(observed!==expected) begin
-            fail_tx(coded.size()+i+i/4,nominal_ticks); return;
+          expected=!link.tx;
+          if(use_tdc) begin
+            tdc_bit(expected,coded.size()+i+i/4,pending,late_error,late_position,mismatch,failed_position);
+            if(mismatch) begin fail_tx(failed_position,nominal_ticks); return; end
+          end else begin
+            link.tx=expected; sample_fd(ticks,observed);
+            if(observed!==expected) begin
+              fail_tx(coded.size()+i+i/4,nominal_ticks); return;
+            end
           end
         end
         expected=i<4?sbc[3-i]:crc[width+3-i];
-        link.tx=expected;
-        sample_fd(ticks,observed);
-        if(observed!==expected) begin
-          fail_tx(coded.size()+i+i/4+1,nominal_ticks); return;
+        if(use_tdc) begin
+          tdc_bit(expected,coded.size()+i+i/4+1,pending,late_error,late_position,mismatch,failed_position);
+          if(mismatch) begin fail_tx(failed_position,nominal_ticks); return; end
+        end else begin
+          link.tx=expected; sample_fd(ticks,observed);
+          if(observed!==expected) begin
+            fail_tx(coded.size()+i+i/4+1,nominal_ticks); return;
+          end
         end
       end
       // Number of transmitted bits before the CRC delimiter.
       base_tail=coded.size()+(classical?0:width+4+(width+7)/4);
       link.tx=1;
-      sample_fd(ticks,observed,0,brs?nominal_ticks:0);
+      if(use_tdc) begin
+        tdc_wait(data_ns*data_sample,pending,mismatch,failed_position);
+        pending.delete();
+        #(nominal_ns*(1.0-nominal_sample));
+        if(late_error || mismatch) begin
+          fail_tx(late_error?late_position:failed_position,nominal_ticks); return;
+        end
+      end else begin
+        sample_fd(ticks,observed,0,brs?nominal_ticks:0);
+        if(observed!==1) begin fail_tx(base_tail,nominal_ticks); return; end
+      end
       sampling_fast=0;
-      if(observed!==1) begin fail_tx(base_tail,nominal_ticks); return; end
       sample_fd(nominal_ticks,observed);
+      // FD accepts one additional recessive CRC delimiter before ACK.
+      if(!classical && observed===1) begin
+        base_tail++;
+        sample_fd(nominal_ticks,observed);
+      end
       if($isunknown(observed)) begin fail_tx(base_tail+1,nominal_ticks); return; end
       if(observed!==0) begin
         record_event(1,0,0,1);
@@ -935,14 +1090,19 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
     retry_budget_t budget;
     idle_frames.delete(); idle_samples=0;
     timed_retry_admissions='0; budget=timed_retry_budget;
+    clear_tdc_observations();
     result=1;
     if(!idle_limit || !nominal_ticks || !data_ticks || !valid_frame(frame,ide,brs,classical,rtr)) return;
+    if(brs && tdc_mode!=TDC_DISABLED && !tdc_timing_valid()) begin
+      tdc_config_error=1; return;
+    end
     for(int unsigned i=0;;i++) begin
       seek_bus(nominal_ticks,data_ticks,idle_limit,after_winner,listen_idle,ack_idle,
                known_idle && !i && !after_winner,defer_bits,0,result);
       if(result) return;
       fd_send(frame,ide,brs,node_state()==ERROR_PASSIVE,nominal_ticks,data_ticks,ack,classical,rtr);
       if(ack) begin result=0; return; end
+      if(tdc_config_error) begin result=1; return; end
       after_winner=arbitration_lost && last_winner!=null && last_winner.code==0;
       result=arbitration_lost?3:tx_bit_error?6:2;
       if(i>=retry_limit || !admit_retry(result,budget,timed_retry_admissions)) return;

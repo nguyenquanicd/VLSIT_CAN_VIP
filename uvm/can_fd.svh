@@ -34,6 +34,9 @@ class can_fd_item extends uvm_sequence_item;
   int unsigned idle_limit=512,retries=0;
   can_responder_pkg::retry_budget_t retry_budget='1,retry_admissions;
   int unsigned attempts,lost_at,tx_errors,rx_errors;
+  bit tdc_valid,tdc_config_error;
+  int unsigned tdc_comparisons;
+  longint unsigned tdc_delay_ps,tdc_ssp_ps;
   int unsigned initial_tec,initial_rec,recovery_groups,recovery_run;
   longint unsigned recovery_budget=4096,recovery_samples;
   bit recovery_only,recover_before_send,recovered,error_passive,bus_off;
@@ -111,6 +114,11 @@ class can_fd_item extends uvm_sequence_item;
     `uvm_field_int(idle_samples,UVM_DEFAULT)
     `uvm_field_int(attempts,UVM_DEFAULT)
     `uvm_field_int(lost_at,UVM_DEFAULT)
+    `uvm_field_int(tdc_valid,UVM_DEFAULT)
+    `uvm_field_int(tdc_config_error,UVM_DEFAULT)
+    `uvm_field_int(tdc_comparisons,UVM_DEFAULT)
+    `uvm_field_int(tdc_delay_ps,UVM_DEFAULT)
+    `uvm_field_int(tdc_ssp_ps,UVM_DEFAULT)
     `uvm_field_int(tx_errors,UVM_DEFAULT)
     `uvm_field_int(rx_errors,UVM_DEFAULT)
     `uvm_field_int(initial_tec,UVM_DEFAULT)
@@ -341,6 +349,10 @@ class can_fd_driver extends uvm_driver #(can_fd_item);
       vif.known_idle=q.known_idle && !q.attempts;
       vif.fd_retry(p,q.ide,q.brs,vif.rx_nominal_ticks,vif.rx_data_ticks,q.idle_limit,code,after_winner,q.classical,q.rtr);
       drain_background(q);
+      q.tdc_valid=vif.tdc_valid; q.tdc_config_error=vif.tdc_config_error;
+      q.tdc_comparisons=vif.tdc_comparisons;
+      q.tdc_delay_ps=longint'(vif.tdc_delay_ns*1000.0);
+      q.tdc_ssp_ps=longint'(vif.tdc_ssp_ns*1000.0);
       q.outcome=can_fd_item::result_e'(code);
       if(code inside {1,4,5,7}) return;
       q.attempts++;
@@ -404,6 +416,8 @@ class can_fd_driver extends uvm_driver #(can_fd_item);
       saved_known=vif.known_idle; saved_defer=vif.defer_bits;
       req.recovered=0; req.recovery_samples=0; req.recovery_groups=0; req.recovery_run=0;
       req.initial_tec=0; req.initial_rec=0;
+      req.tdc_valid=0; req.tdc_config_error=0; req.tdc_comparisons=0;
+      req.tdc_delay_ps=0; req.tdc_ssp_ps=0;
       saved_follow=vif.follow_winner; saved_ack=vif.ack_winner;
       saved_retries=vif.retry_limit; vif.retry_limit=0;
       done=0; reset_seen=0;
@@ -426,6 +440,7 @@ class can_fd_driver extends uvm_driver #(can_fd_item);
       vif.follow_winner=saved_follow; vif.ack_winner=saved_ack;
       vif.sampling_fast=0;
       if(!done) begin
+        vif.clear_tdc_observations();
         req.outcome=reset_seen?can_fd_item::RESET_ABORT:can_fd_item::WATCHDOG;
         if(reset_seen) vif.idle();
         else vif.release_tx();
@@ -462,6 +477,8 @@ class can_fd_source extends uvm_agent;
         (driver.vif.nominal_sample<=0 || driver.vif.nominal_sample>=1 ||
          driver.vif.data_sample<=0 || driver.vif.data_sample>=1)))
       `uvm_fatal("CAN_FD","Invalid real-time sampling configuration")
+    if(driver.vif.tdc_mode!=can_responder_pkg::TDC_DISABLED && !driver.vif.tdc_timing_valid())
+      `uvm_fatal("CAN_FD","Invalid transmitter delay compensation timing")
     if(!driver.watchdog || !driver.vif.rx_nominal_ticks || !driver.vif.rx_data_ticks ||
        driver.vif.sample_percent==0 || driver.vif.sample_percent>=100 || driver.vif.data_sample_percent>=100)
       `uvm_fatal("CAN_FD","Invalid tick timing or watchdog")

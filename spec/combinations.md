@@ -76,3 +76,7 @@ See [Budget CAN timing-aware retries separately by failure cause](retry_budgets.
 ## Mixed CAN RTR reply tickets
 
 See [Ticketed Classical RTR replies on a mixed CAN bus](mixed_rtr_tickets.md). Runtime qualification remains NOT_RUN.
+
+## Transmitter delay compensation
+
+See [manual and automatic CAN FD SSP timing](transmitter_delay_compensation.md). Runtime qualification remains NOT_RUN.
