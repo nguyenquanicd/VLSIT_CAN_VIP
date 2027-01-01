@@ -60,3 +60,7 @@ See [Separate nominal and data sampling for tick-based CAN FD nodes and monitors
 ## Ordered receive filters
 
 See [Filter CAN listen windows with ordered masked receive rules](receive_filters.md). Runtime qualification remains NOT_RUN.
+
+## Node-wide bus monitoring
+
+Use [Bus Monitoring Mode](bus_monitoring.md) for persistent recessive-only output across all active services.

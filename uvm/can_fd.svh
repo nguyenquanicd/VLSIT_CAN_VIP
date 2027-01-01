@@ -3,6 +3,7 @@
 class can_arbitration_rx extends uvm_object;
   int unsigned attempt,loss_index,identifier,meta,dlc,decode_status;
   logic ack_level;
+  bit local_ack_intent;
   int filter_rule=-1;
   byte unsigned payload[];
   `uvm_object_utils_begin(can_arbitration_rx)
@@ -13,6 +14,7 @@ class can_arbitration_rx extends uvm_object;
     `uvm_field_int(dlc,UVM_DEFAULT)
     `uvm_field_int(decode_status,UVM_DEFAULT)
     `uvm_field_int(ack_level,UVM_DEFAULT)
+    `uvm_field_int(local_ack_intent,UVM_DEFAULT)
     `uvm_field_int(filter_rule,UVM_DEFAULT)
     `uvm_field_array_int(payload,UVM_DEFAULT)
   `uvm_object_utils_end
@@ -25,7 +27,7 @@ class can_fd_item extends uvm_sequence_item;
   typedef enum int {ACKED,INVALID,NO_ACK,LOST_ARBITRATION,OFFLINE,
                     BUS_BUSY,BIT_ERROR,RESET_ABORT,WATCHDOG,
                     RECOVERED,RECOVERY_TIMEOUT,NOT_BUS_OFF,LISTEN_DONE,LISTEN_TIMEOUT,
-                    RTR_RESPONSE,RTR_TIMEOUT,RESTRICTED} result_e;
+                    RTR_RESPONSE,RTR_TIMEOUT,RESTRICTED,BUS_MONITORING} result_e;
   rand bit [28:0] identifier;
   rand bit ide,brs;
   bit classical,rtr;
@@ -286,6 +288,7 @@ class can_fd_driver extends uvm_driver #(can_fd_item);
     record.identifier=frame.id; record.meta=frame.meta;
     record.dlc=frame.count; record.decode_status=frame.code;
     record.ack_level=frame.side.size()?frame.side[0][0]:1'bx;
+    record.local_ack_intent=frame.local_ack_intent;
     record.payload=new[frame.data.size()];
     foreach(frame.data[i]) record.payload[i]=frame.data[i][7:0];
     if(active_filter!=null) record.filter_rule=active_filter.match_index(frame);
@@ -308,6 +311,10 @@ class can_fd_driver extends uvm_driver #(can_fd_item);
     int unsigned code;
     bit after_winner;
     q.initial_tec=vif.tx_errors; q.initial_rec=vif.rx_errors;
+    if(vif.bus_monitoring && !q.listen_count && !q.recovery_only) begin
+      q.outcome=can_fd_item::BUS_MONITORING;
+      return;
+    end
     if(q.wait_response && (!q.classical || !q.rtr || q.listen_count ||
        q.recovery_only || !q.response_limit)) return;
     if((q.filter_enabled || q.filter_rules.size()) &&
@@ -354,7 +361,7 @@ class can_fd_driver extends uvm_driver #(can_fd_item);
       q.tdc_delay_ps=longint'(vif.tdc_delay_ns*1000.0);
       q.tdc_ssp_ps=longint'(vif.tdc_ssp_ns*1000.0);
       q.outcome=can_fd_item::result_e'(code);
-      if(code inside {1,4,5,7,16}) return;
+      if(code inside {1,4,5,7,16,17}) return;
       q.attempts++;
       after_winner=0;
       if(code==6) q.lost_at=vif.lost_at;

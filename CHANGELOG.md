@@ -133,3 +133,7 @@ Added requested and reactive overload flags, bounded delimiter and intermission 
 ## Bosch non-ISO CAN FD
 
 Add optional predecessor-format transmission, reception and passive CRC decoding. See [non-ISO CAN FD](spec/non_iso_fd.md).
+
+## CAN Bus Monitoring Mode
+
+Keep the bus output recessive during receive, suppress automatic replies and reject transmit commands while monitoring. See [bus monitoring](spec/bus_monitoring.md).

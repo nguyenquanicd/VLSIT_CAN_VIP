@@ -31,7 +31,7 @@ package can_responder_pkg;
     bit needs_reply;
     bit [63:0] address;
     bit [31:0] id,meta,code;
-    bit write;
+    bit write,local_ack_intent;
     int unsigned delay_cycles,count;
     logic [31:0] data[$],mask[$],side[$];
     function logic [31:0] word(int unsigned i);
@@ -103,7 +103,8 @@ interface can_responder_if  (
 
   can_if link(clk,rst_n);
   assign link.rx=rx;
-  assign tx=link.tx;
+  bit bus_monitoring;
+  assign tx=bus_monitoring?1'b1:link.tx;
   int unsigned filter_mask=0,filter_id=0,retry_limit=3,tx_errors,rx_errors;
   retry_budget_t timed_retry_budget='1,timed_retry_admissions;
 
@@ -135,8 +136,21 @@ interface can_responder_if  (
     gap_idle=0; gap_sof=0; gap_resync=0;
   endfunction
 
+  function automatic void set_bus_monitoring(input bit enable);
+    if(enable==bus_monitoring) return;
+    link.tx=1;
+    gap_idle=0; gap_sof=0; gap_resync=1; retry_boundary=0;
+    if(enable) begin
+      overload_requested=0;
+      rtr_cancelled+=rtr_pending.size()+rtr_waiting.num();
+      rtr_pending.delete(); rtr_waiting.delete(); rtr_external_ready=0;
+      issued.delete(); answers.delete();
+    end
+    bus_monitoring=enable;
+  endfunction
+
   function automatic bit request_overload(input int unsigned count=1);
-    if(!overload_enabled || restricted_operation || $isunknown(count) ||
+    if(!overload_enabled || restricted_operation || bus_monitoring || $isunknown(count) ||
        !count || count>2-overload_requested) return 0;
     overload_requested+=count;
     return 1;
@@ -153,6 +167,10 @@ interface can_responder_if  (
   int unsigned recovery_groups,recovery_run;
   longint unsigned recovery_samples;
   function automatic void record_event(input bit transmitter,success,arbitration_lost,ack_only);
+    if(bus_monitoring) begin
+      if(transmitter) return;
+      if(!success) gap_resync=1;
+    end
     if(restricted_operation) begin
       if(!transmitter && !success) restricted_resync=1;
       return;
@@ -306,7 +324,7 @@ interface can_responder_if  (
   endtask
 
   function automatic void flag_penalty(input bit transmitter);
-    if(node_state()==BUS_OFF) return;
+    if(node_state()==BUS_OFF || bus_monitoring) return;
     if(transmitter) tx_errors+=8;
     else rx_errors+=8;
   endfunction
@@ -322,7 +340,7 @@ interface can_responder_if  (
     trigger=reactive; sent=0; elapsed=0;
     forever begin
       locally_requested=overload_enabled && sampling_after_frame &&
-                        !restricted_operation && !transmitter && overload_requested!=0;
+                        !restricted_operation && !bus_monitoring && !transmitter && overload_requested!=0;
       if(!trigger && !locally_requested) begin
         for(int i=0;i<3;i++) begin
           nominal_bit(ticks,level);
@@ -336,6 +354,7 @@ interface can_responder_if  (
         if(!trigger) begin gap_idle=1; return; end
       end
       if(restricted_operation) begin restricted_resync=1; return; end
+      if(bus_monitoring) begin gap_resync=1; return; end
       if(!overload_enabled || sent==2) begin gap_resync=1; return; end
       if(overload_budget<14 || elapsed+14>overload_budget) begin
         overload_timeouts++; gap_resync=1; return;
@@ -383,7 +402,7 @@ interface can_responder_if  (
     int run,delimiter;
     bit first_after;
     interrupted_gap=0;
-    if(node_state()==BUS_OFF || rst_n!==1 || restricted_operation) return;
+    if(node_state()==BUS_OFF || rst_n!==1 || restricted_operation || bus_monitoring) return;
     sampling_fast=0;
     if(active_flag) active_flags++; else passive_flags++;
     link.tx=!active_flag;
@@ -445,7 +464,7 @@ interface can_responder_if  (
   realtime flag_finished;
   task automatic report_fault(input int unsigned nominal_ticks);
     send_error_flag(nominal_ticks,fault_active,fault_tx,fault_ack);
-    retry_boundary=!restricted_operation && fault_tx && !interrupted_gap && rst_n===1 && node_state()!=BUS_OFF;
+    retry_boundary=!restricted_operation && !bus_monitoring && fault_tx && !interrupted_gap && rst_n===1 && node_state()!=BUS_OFF;
     flag_finished=$realtime;
   endtask
 
@@ -554,7 +573,7 @@ interface can_responder_if  (
     last_winner=null;
     ack=0; arbitration_lost=0; tx_bit_error=0; lost_at=0;
     clear_tdc_observations();
-    if(restricted_operation || tx_errors>=256 || !valid_frame(frame,ide,brs,classical,rtr) || !nominal_ticks || !data_ticks) return;
+    if(restricted_operation || bus_monitoring || tx_errors>=256 || !valid_frame(frame,ide,brs,classical,rtr) || !nominal_ticks || !data_ticks) return;
     dlc=frame.count;
     stuff_width=non_iso_fd?0:4;
     late_error=0; late_position=0;
@@ -783,6 +802,7 @@ interface can_responder_if  (
     recovery_samples=0; recovery_groups=0; recovery_run=0;
     retry_boundary=0; gap_idle=0; gap_sof=0; gap_resync=0;
     restricted_resync=restricted_operation;
+    gap_resync=bus_monitoring;
     overload_requested=0; overload_sent=0; overload_reactive=0; overload_timeouts=0;
     rtr_cancelled+=rtr_pending.size(); rtr_pending.delete();
     rtr_cancelled+=rtr_waiting.num(); rtr_waiting.delete();
@@ -796,7 +816,7 @@ interface can_responder_if  (
     logic [31:0] data[$], info[$], empty[$];
     int unsigned rc;
     if(node_state()==BUS_OFF) begin recover(1); return; end
-    if(restricted_operation || overload_enabled) begin
+    if(restricted_operation || bus_monitoring || overload_enabled) begin
       fd_receive(rx_nominal_ticks,rx_data_ticks,1,q);
       if(q!=null) begin
         notify_request(q);
@@ -814,7 +834,7 @@ interface can_responder_if  (
     end
     begin
       request_reply(q,r);
-      if(restricted_operation || r.data.size()!=q.count || tx_errors>=256) return;
+      if(restricted_operation || bus_monitoring || r.data.size()!=q.count || tx_errors>=256) return;
       repeat(r.delay_cycles) link.tick();
       for(int i=0;i<=retry_limit;i++) begin
         link.transfer_block(q.id,q.meta[30],0,q.count,r.data,empty,info,rc);
@@ -844,10 +864,21 @@ interface can_responder_if  (
       wait(rst_n===1);
       fork
         begin
-          if(mixed_fd_rx || restricted_operation || overload_enabled) begin
-            if(!rx_nominal_ticks || !rx_data_ticks) $fatal(1,"Invalid CAN sample periods");
-            fd_run(rx_nominal_ticks,rx_data_ticks);
-          end else forever respond();
+          forever begin
+            bit monitoring_at_entry;
+            monitoring_at_entry=bus_monitoring;
+            fork
+              begin
+                if(mixed_fd_rx || restricted_operation || monitoring_at_entry || overload_enabled) begin
+                  if(!rx_nominal_ticks || !rx_data_ticks) $fatal(1,"Invalid CAN sample periods");
+                  fd_run(rx_nominal_ticks,rx_data_ticks);
+                end else forever respond();
+              end
+              wait(bus_monitoring!=monitoring_at_entry);
+            join_any
+            disable fork;
+            link.tx=1;
+          end
         end
         wait(rst_n!==1);
       join_any
@@ -869,13 +900,13 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
     bit eof_trigger;
     for(int i=0;i<8;i++) begin
       sample_fd(nominal_ticks,level);
-      if(i==7 && level===0 && frame.code==0 && (overload_enabled || restricted_operation))
+      if(i==7 && level===0 && frame.code==0 && (overload_enabled || restricted_operation || bus_monitoring))
         eof_trigger=1;
       else if(level!==1) frame.code=4;
       if(auto_error_flags && frame.code) break;
     end
     record_event(0,frame.code==0,0,0);
-    if(frame.code==0 && (overload_enabled || restricted_operation))
+    if(frame.code==0 && (overload_enabled || restricted_operation || bus_monitoring))
       finish_spacing(nominal_ticks,0,eof_trigger);
   endtask
 
@@ -961,7 +992,8 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
             frame.code=4;
             if(auto_error_flags) begin record_event(0,0,0,0); return; end
           end
-          if(acknowledge && frame.code==0) link.tx=0;
+          frame.local_ack_intent=acknowledge && frame.code==0;
+          if(frame.local_ack_intent && !bus_monitoring) link.tx=0;
           sample_fd(period,v); frame.side.push_back(v); link.tx=1;
           receive_eof(nominal_ticks,frame);
           return;
@@ -1015,7 +1047,8 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
       frame.code=4;
       if(auto_error_flags) begin record_event(0,0,0,0); return; end
     end
-    if(acknowledge && frame.code==0) link.tx=0;
+    frame.local_ack_intent=acknowledge && frame.code==0;
+    if(frame.local_ack_intent && !bus_monitoring) link.tx=0;
     sample_fd(nominal_ticks,v); frame.side.push_back(v); link.tx=1;
     receive_eof(nominal_ticks,frame);
   endtask
@@ -1024,7 +1057,8 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
                 RX_FLAG_BIT_ERROR,TX_FLAG_BIT_ERROR,RX_LONG_DOMINANT,TX_LONG_DOMINANT,
                 RX_DOMINANT_AFTER_FLAG} confinement_event_e;
   function automatic void confinement_event(input confinement_event_e kind);
-    if(node_state()==BUS_OFF || restricted_operation) return;
+    if(node_state()==BUS_OFF || restricted_operation || (bus_monitoring &&
+       kind inside {GOOD_TX,TX_ERROR,PASSIVE_ACK_MISS,TX_FLAG_BIT_ERROR,TX_LONG_DOMINANT})) return;
     case(kind)
       GOOD_TX: record_event(1,1,0,0);
       GOOD_RX: record_event(0,1,0,0);
@@ -1068,7 +1102,7 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
   function automatic bit enqueue_rtr(input packet f);
     rtr_key_t key;
     packet response;
-    if(restricted_operation || !running || !mixed_fd_rx || !rtr_capacity || f.code || f.meta[4:3]!=2'b01)
+    if(restricted_operation || bus_monitoring || !running || !mixed_fd_rx || !rtr_capacity || f.code || f.meta[4:3]!=2'b01)
       return 0;
     key={f.meta[2],f.id[28:0],f.count[3:0]};
     if(!rtr_rules.exists(key) || (rtr_rules[key]==null && !ticket_mode)) return 0;
@@ -1090,7 +1124,7 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
     while(rtr_pending.size()) begin
       int selected;
       selected=0;
-      if(node_state()==BUS_OFF || restricted_operation) begin
+      if(node_state()==BUS_OFF || restricted_operation || bus_monitoring) begin
         rtr_cancelled+=rtr_pending.size(); rtr_pending.delete(); return;
       end
       if(rtr_priority_order) begin
@@ -1107,6 +1141,7 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
       known_idle=at_idle;
       fd_retry(reply,reply.meta[2],0,nominal_ticks,data_ticks,
                rtr_search_limit,result,after_frame,1,0);
+      if(bus_monitoring) return;
       rtr_pending.delete(selected);
       last_rtr_status=result; last_rtr_ticket=reply.ticket;
       if(result) rtr_failed++; else rtr_sent++;
@@ -1240,6 +1275,7 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
     timed_retry_admissions='0; budget=timed_retry_budget;
     clear_tdc_observations();
     result=1;
+    if(bus_monitoring) begin result=17; return; end
     if(restricted_operation) begin result=16; return; end
     if(!idle_limit || !nominal_ticks || !data_ticks || !valid_frame(frame,ide,brs,classical,rtr)) return;
     if(brs && tdc_mode!=TDC_DISABLED && !tdc_timing_valid()) begin
@@ -1249,6 +1285,7 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
       seek_bus(nominal_ticks,data_ticks,idle_limit,after_winner,listen_idle,ack_idle,
                known_idle && !i && !after_winner,defer_bits,0,result);
       if(result) return;
+      if(bus_monitoring) begin result=17; return; end
       fd_send(frame,ide,brs,node_state()==ERROR_PASSIVE,nominal_ticks,data_ticks,ack,classical,rtr);
       if(ack) begin result=0; return; end
       if(tdc_config_error) begin result=1; return; end
@@ -1286,7 +1323,7 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
   function automatic bit reply_to(input packet request,response);
     packet snapshot;
     longint unsigned key;
-    if(request==null || response==null || rst_n!==1 || !ticket_mode) return 0;
+    if(request==null || response==null || rst_n!==1 || !ticket_mode || bus_monitoring) return 0;
     key=request.ticket;
     if(!request.needs_reply || request.epoch!=reset_epoch || !issued.exists(key) ||
        issued[key]!=request || answers.exists(key)) return 0;
