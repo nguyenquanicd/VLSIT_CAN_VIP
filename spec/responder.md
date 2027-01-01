@@ -58,7 +58,7 @@ See the [peer and monitor API](peer_modes.md). Runtime qualification is deferred
 
 ## Filtered remote replies and mixed FD receive
 
-In classic mode only filtered remote requests open tickets. Supply the DLC number of bytes. Alternatively select mixed_fd_rx before serve and set rx_nominal_ticks and rx_data_ticks above zero. This runs the mixed classic and FD receive loop under the responder reset guard. It publishes observations without opening tickets. Do not start another fd_run on the same bus.
+In classic mode only filtered remote requests open tickets. Supply the DLC number of bytes. Alternatively select mixed_fd_rx before serve and set rx_nominal_ticks and rx_data_ticks above zero. This runs the mixed classic and FD receive loop under the responder reset guard. Mixed reception opens tickets for admitted Classical remote requests when a matching ticket rule is configured. Do not start another fd_run on the same bus.
 
 Set bus.ticket_mode before starting serve. The default is FIFO. When ticket mode is enabled, respond once to each published packet whose needs_reply flag is set. Use the original handle delivered through peer.observed or bus.requests. Keep all published packets read-only. A missing reply waits until reset. A response submitted with post cannot resolve a ticket.
 
@@ -100,3 +100,7 @@ See [automatic RTR replies](mixed_rtr.md) for per-ID, format and DLC rules on a 
 ## Ordered receive filters
 
 See [Filter CAN listen windows with ordered masked receive rules](receive_filters.md). Runtime qualification remains NOT_RUN.
+
+## Mixed CAN RTR reply tickets
+
+See [Ticketed Classical RTR replies on a mixed CAN bus](mixed_rtr_tickets.md). Runtime qualification remains NOT_RUN.

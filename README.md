@@ -129,3 +129,7 @@ See [Schedule pending CAN RTR replies by optional arbitration priority](spec/rtr
 ## Per-cause CAN retry budgets
 
 See [Budget CAN timing-aware retries separately by failure cause](spec/retry_budgets.md). Runtime qualification remains NOT_RUN.
+
+## Mixed CAN RTR reply tickets
+
+See [Ticketed Classical RTR replies on a mixed CAN bus](spec/mixed_rtr_tickets.md). Runtime qualification remains NOT_RUN.

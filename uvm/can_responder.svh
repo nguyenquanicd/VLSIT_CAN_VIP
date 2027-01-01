@@ -25,6 +25,9 @@ class can_responder extends uvm_component;
                              logic [7:0] payload[$]);
     return vif.set_rtr_reply(identifier,ide,dlc,payload);
   endfunction
+  function bit set_rtr_ticket(int unsigned identifier,bit ide,int unsigned dlc);
+    return vif.set_rtr_ticket(identifier,ide,dlc);
+  endfunction
   function bit remove_rtr_reply(int unsigned identifier,bit ide,int unsigned dlc);
     return vif.remove_rtr_reply(identifier,ide,dlc);
   endfunction

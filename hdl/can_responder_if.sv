@@ -511,9 +511,9 @@ interface can_responder_if  (
   // Exact RTR filters for the continuously listening mixed-rate node.
   // An entry is persistent. Snapshot payload and ticket at successful decode.
   typedef bit [33:0] rtr_key_t;
-  packet rtr_rules[rtr_key_t],rtr_pending[$];
+  packet rtr_rules[rtr_key_t],rtr_pending[$],rtr_waiting[longint unsigned];
   int unsigned rtr_capacity=0,rtr_search_limit=256;
-  bit rtr_priority_order=0;
+  bit rtr_priority_order=0,rtr_external_ready;
   longint unsigned rtr_matches,rtr_overflow,rtr_sent,rtr_failed,rtr_cancelled;
   longint unsigned last_rtr_ticket;
   int unsigned last_rtr_status;
@@ -528,6 +528,8 @@ interface can_responder_if  (
     recovery_samples=0; recovery_groups=0; recovery_run=0;
     retry_boundary=0;
     rtr_cancelled+=rtr_pending.size(); rtr_pending.delete();
+    rtr_cancelled+=rtr_waiting.num(); rtr_waiting.delete();
+    rtr_external_ready=0;
     active_flags=0; passive_flags=0; flag_errors=0; long_dominant_events=0;
     sampling_fast=0;
   endtask
@@ -598,7 +600,7 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
   endtask
 
   task automatic decode_wire(input int unsigned nominal_ticks,data_ticks,input bit acknowledge,
-      output packet frame,input wire_prefix_t prefix);
+      output packet frame,input wire_prefix_t prefix,input bit wake_on_reply=0);
     int cursor;
     bit raw[$],coded[$],prior,ide,fast,fb;
     logic v;
@@ -610,12 +612,12 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
     sampling_fast=0;
     cursor=0;
     if(!prefix.size()) begin
-      if(nominal_ns>0 && data_ns>0) begin
-        wait(rx===1); wait(rx===0);
-      end else begin
-        while(rx!==1) link.tick();
-        while(rx!==0) link.tick();
-      end
+      if(nominal_ns>0 && data_ns>0) wait(rx===1 || (wake_on_reply && rtr_external_ready));
+      else while(rx!==1 && !(wake_on_reply && rtr_external_ready)) link.tick();
+      if(wake_on_reply && rtr_external_ready) begin frame=null; return; end
+      if(nominal_ns>0 && data_ns>0) wait(rx===0 || (wake_on_reply && rtr_external_ready));
+      else while(rx!==0 && !(wake_on_reply && rtr_external_ready)) link.tick();
+      if(rx!==0) begin frame=null; return; end
     end
     period=nominal_ticks; streak=0; stuffs=0; n=0; header=0;
     forever begin
@@ -762,6 +764,12 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
     return 1;
   endfunction
 
+  function automatic bit set_rtr_ticket(input int unsigned identifier,input bit ide,input int unsigned dlc);
+    if(identifier>(ide?29'h1fffffff:11'h7ff) || dlc>15) return 0;
+    rtr_rules[{ide,identifier[28:0],dlc[3:0]}]=null;
+    return 1;
+  endfunction
+
   function automatic bit remove_rtr_reply(input int unsigned identifier,input bit ide,
       input int unsigned dlc);
     rtr_key_t key;
@@ -771,18 +779,20 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
     rtr_rules.delete(key); return 1;
   endfunction
 
-  function automatic void enqueue_rtr(input packet f);
+  function automatic bit enqueue_rtr(input packet f);
     rtr_key_t key;
     packet response;
     if(!running || !mixed_fd_rx || !rtr_capacity || f.code || f.meta[4:3]!=2'b01)
-      return;
+      return 0;
     key={f.meta[2],f.id[28:0],f.count[3:0]};
-    if(!rtr_rules.exists(key)) return;
+    if(!rtr_rules.exists(key) || (rtr_rules[key]==null && !ticket_mode)) return 0;
     rtr_matches++;
-    if(rtr_pending.size()>=rtr_capacity) begin rtr_overflow++; return; end
+    if(rtr_pending.size()+rtr_waiting.num()>=rtr_capacity) begin rtr_overflow++; return 0; end
+    if(rtr_rules[key]==null) return 1;
     response=new rtr_rules[key];
     response.ticket=f.ticket; response.epoch=f.epoch;
     rtr_pending.push_back(response);
+    return 0;
   endfunction
 
   task automatic drain_rtr(input int unsigned nominal_ticks,data_ticks);
@@ -790,6 +800,7 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
     bit after_frame,at_idle;
     int unsigned result;
     after_frame=1; at_idle=0;
+    rtr_external_ready=0;
     while(rtr_pending.size()) begin
       int selected;
       selected=0;
@@ -817,15 +828,23 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
       after_frame=result==3 && last_winner!=null && last_winner.code==0;
       ->rtr_finished;
     end
+    rtr_external_ready=0;
   endtask
 
   task automatic fd_run(input int unsigned nominal_ticks,data_ticks);
     packet f;
+    wire_prefix_t empty_prefix;
     forever begin
-      if(node_state()==BUS_OFF) recover(nominal_ticks);
-      fd_receive(nominal_ticks,data_ticks,1,f);
-      notify_request(f);
-      if(auto_error_flags && f.code) report_fault(nominal_ticks);
+      if(node_state()==BUS_OFF) begin
+        rtr_cancelled+=rtr_pending.size()+rtr_waiting.num();
+        rtr_pending.delete(); rtr_waiting.delete(); issued.delete(); rtr_external_ready=0;
+        recover(nominal_ticks);
+      end
+      decode_wire(nominal_ticks,data_ticks,1,f,empty_prefix,ticket_mode && rtr_capacity!=0);
+      if(f!=null) begin
+        notify_request(f);
+        if(auto_error_flags && f.code) report_fault(nominal_ticks);
+      end
       if(rtr_pending.size()) drain_rtr(nominal_ticks,data_ticks);
     end
   endtask
@@ -935,10 +954,16 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
     packet snapshot;
     last_ticket++;
     q.ticket=last_ticket; q.epoch=reset_epoch;
-    q.needs_reply=reactive;
-    enqueue_rtr(q);
+    q.needs_reply=enqueue_rtr(q) || reactive;
     snapshot=new q;
-    if(reactive) issued[q.ticket]=snapshot;
+    if(q.needs_reply) begin
+      issued[q.ticket]=snapshot;
+      if(running && mixed_fd_rx) begin
+        packet saved;
+        saved=new q;
+        rtr_waiting[q.ticket]=saved;
+      end
+    end
     requests.put(snapshot);
   endtask
   function automatic void discard_queued();
@@ -956,6 +981,28 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
     key=request.ticket;
     if(!request.needs_reply || request.epoch!=reset_epoch || !issued.exists(key) ||
        issued[key]!=request || answers.exists(key)) return 0;
+    if(running && mixed_fd_rx) begin
+      packet remote_request;
+      if(!rtr_waiting.exists(key)) return 0;
+      remote_request=rtr_waiting[key];
+      if(!response.code) begin
+        if(node_state()==BUS_OFF || response.delay_cycles ||
+           response.data.size()!=(remote_request.count>8?8:remote_request.count)) return 0;
+        foreach(response.data[i])
+          if($isunknown(response.data[i]) || response.data[i]>255) return 0;
+        snapshot=new();
+        snapshot.id=remote_request.id;
+        snapshot.meta[2]=remote_request.meta[2];
+        snapshot.count=remote_request.count;
+        snapshot.ticket=key;
+        snapshot.epoch=reset_epoch;
+        snapshot.data=response.data;
+        rtr_pending.push_back(snapshot);
+        rtr_external_ready=1;
+      end else rtr_cancelled++;
+      rtr_waiting.delete(key); issued.delete(key);
+      return 1;
+    end
     snapshot=new response;
     answers[key]=snapshot;
     issued.delete(key);
