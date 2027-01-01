@@ -25,7 +25,7 @@ class can_fd_item extends uvm_sequence_item;
   typedef enum int {ACKED,INVALID,NO_ACK,LOST_ARBITRATION,OFFLINE,
                     BUS_BUSY,BIT_ERROR,RESET_ABORT,WATCHDOG,
                     RECOVERED,RECOVERY_TIMEOUT,NOT_BUS_OFF,LISTEN_DONE,LISTEN_TIMEOUT,
-                    RTR_RESPONSE,RTR_TIMEOUT} result_e;
+                    RTR_RESPONSE,RTR_TIMEOUT,RESTRICTED} result_e;
   rand bit [28:0] identifier;
   rand bit ide,brs;
   bit classical,rtr;
@@ -354,7 +354,7 @@ class can_fd_driver extends uvm_driver #(can_fd_item);
       q.tdc_delay_ps=longint'(vif.tdc_delay_ns*1000.0);
       q.tdc_ssp_ps=longint'(vif.tdc_ssp_ns*1000.0);
       q.outcome=can_fd_item::result_e'(code);
-      if(code inside {1,4,5,7}) return;
+      if(code inside {1,4,5,7,16}) return;
       q.attempts++;
       after_winner=0;
       if(code==6) q.lost_at=vif.lost_at;

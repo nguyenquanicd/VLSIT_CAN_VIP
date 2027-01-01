@@ -12,6 +12,7 @@ class can_cfg extends uvm_object;
   endfunction
   int unsigned drain_time_ns=0,decode_limit=200000;
   bit trace_en=0,en_monitor_ap=1,en_cov=1;
+  bit monitor_overload;
   virtual function void validate();
     if(vif==null || !max_cycles || !(mode inside {UVM_ACTIVE,UVM_PASSIVE})
        || nominal_ticks>32'h3fffffff || data_ticks>32'h3fffffff ||

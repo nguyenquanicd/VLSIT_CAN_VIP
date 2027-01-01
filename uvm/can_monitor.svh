@@ -159,6 +159,7 @@ class can_monitor extends uvm_monitor;
       publish(partial);
     end
     flush_decoder();
+    if(reset) begin overload_frames=0; overload_malformed=0; end
   endfunction
   function new(string name,uvm_component parent);
     super.new(name,parent); transfers=new("transfers",this);
@@ -194,10 +195,16 @@ class can_monitor extends uvm_monitor;
   logic raw[$],previous;
   int sample_in,remaining,period,header,body_end,run,tail,crc_width,crc_bits;
   longint unsigned idle_run;
-  bit previous_bit,expect_final_stuff;
+  bit previous_bit,expect_final_stuff,extra_crc_delimiter;
+  typedef enum {GAP_NONE,GAP_INTERMISSION,GAP_FLAG,GAP_DELIMITER} gap_state_t;
+  gap_state_t gap_state;
+  int unsigned gap_countdown,gap_recessive,gap_dominant,gap_frames;
+  int unsigned overload_frames=0,overload_malformed=0;
   function void flush_decoder();
 
     frame=null; previous=1; idle_run=64'd3*cfg.nominal_ticks;
+    gap_state=GAP_NONE; gap_countdown=0;
+    gap_recessive=0; gap_dominant=0; gap_frames=0;
   endfunction
 
   function int bytes_for(logic [3:0] code,bit fd);
@@ -248,10 +255,20 @@ class can_monitor extends uvm_monitor;
     int index;
     if($isunknown(v)) begin terminate_partial(0); idle_run=0; return; end
     if(tail) begin
-      if(tail==2) frame.acknowledged=!v;
-      else if(!v) frame.malformed=1;
+      if(tail==2) begin
+        if(frame.fd && v===1 && !extra_crc_delimiter) begin
+          extra_crc_delimiter=1;
+          return;
+        end
+        frame.acknowledged=!v;
+      end else if(!v && !(cfg.monitor_overload && tail==10)) frame.malformed=1;
       if(tail==10) begin
         check_integrity();
+        if(cfg.monitor_overload && !frame.malformed) begin
+          gap_state=v===0?GAP_FLAG:GAP_INTERMISSION;
+          gap_countdown=cfg.nominal_ticks-1;
+          gap_frames=0; gap_recessive=0; gap_dominant=0;
+        end
         publish(frame); frame=null; idle_run=0;
       end else tail++;
       return;
@@ -304,22 +321,79 @@ class can_monitor extends uvm_monitor;
       end
     end
   endfunction
+  function void start_frame();
+    frame=begin_transfer("can_frame");
+    frame.fd=0; frame.brs=0; frame.esi=0; frame.remote_frame=0; frame.identifier=0; frame.crc=0;
+    frame.stuff_code=0; frame.stuff_count=0;
+    raw.delete(); wire_body.delete(); run=0;
+    header=0; tail=0; crc_bits=0; body_end=0; expect_final_stuff=0; extra_crc_delimiter=0;
+    begin_bit();
+  endfunction
+
+  function void monitor_interframe(logic level);
+    if(gap_countdown) begin gap_countdown--; return; end
+    gap_countdown=cfg.nominal_ticks-1;
+    if($isunknown(level)) begin
+      if(gap_state!=GAP_INTERMISSION) overload_malformed++;
+      gap_state=GAP_NONE; idle_run=0; return;
+    end
+    case(gap_state)
+      GAP_INTERMISSION: begin
+        if(level===1) begin
+          gap_recessive++;
+          if(gap_recessive==3) begin
+            gap_state=GAP_NONE;
+            idle_run=64'd3*cfg.nominal_ticks;
+          end
+        end else if(gap_recessive==2) begin
+          gap_state=GAP_NONE;
+          start_frame();
+          take_bit(0);
+          sampled_bit=1;
+          remaining=period-sample_in-1;
+          if(!remaining) begin_bit();
+        end else begin
+          gap_state=GAP_FLAG; gap_dominant=1;
+        end
+      end
+      GAP_FLAG: begin
+        if(level===0) gap_dominant++;
+        else begin
+          gap_frames++;
+          if(gap_dominant<6 || gap_dominant>=14 || gap_frames>2) overload_malformed++;
+          else overload_frames++;
+          gap_state=GAP_DELIMITER; gap_recessive=1;
+        end
+      end
+      GAP_DELIMITER: begin
+        if(level===1) begin
+          gap_recessive++;
+          if(gap_recessive==8) begin gap_state=GAP_INTERMISSION; gap_recessive=0; end
+        end else begin
+          if(gap_recessive!=7) overload_malformed++;
+          gap_state=GAP_FLAG; gap_dominant=0;
+        end
+      end
+      default: ;
+    endcase
+  endfunction
+
   function void decode_step(can_sample p);
 
     logic level;
     level=p.rx;
     if(frame==null) begin
+      if(gap_state!=GAP_NONE) begin
+        monitor_interframe(level);
+        previous=level;
+        return;
+      end
       if(level===1 && idle_run<64'd3*cfg.nominal_ticks) idle_run++;
       if(level!==0 || previous!==1 || idle_run<64'd3*cfg.nominal_ticks) begin
         previous=level; if(level!==1) idle_run=0;
         return;
       end
-      frame=begin_transfer("can_frame");
-      frame.fd=0; frame.brs=0; frame.esi=0; frame.remote_frame=0; frame.identifier=0; frame.crc=0;
-      frame.stuff_code=0; frame.stuff_count=0;
-      raw.delete(); wire_body.delete(); run=0;
-      header=0; tail=0; crc_bits=0; body_end=0; expect_final_stuff=0;
-      begin_bit();
+      start_frame();
     end else if(!corrected && previous===1 && level===0 && remaining<period && period>2) begin
       int unsigned jump,adjust;
       jump=fast_phase?cfg.data_sjw_ticks:cfg.nominal_sjw_ticks;

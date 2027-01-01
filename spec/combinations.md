@@ -80,3 +80,7 @@ See [Ticketed Classical RTR replies on a mixed CAN bus](mixed_rtr_tickets.md). R
 ## Transmitter delay compensation
 
 See [manual and automatic CAN FD SSP timing](transmitter_delay_compensation.md). Runtime qualification remains NOT_RUN.
+
+## Overload frames and restricted operation
+
+See [nominal overload intermission and ACK-only restricted reception](overload_restricted.md). Runtime qualification remains NOT_RUN.

@@ -125,3 +125,7 @@ See [Ticketed Classical RTR replies on a mixed CAN bus](spec/mixed_rtr_tickets.m
 ## CAN FD transmitter delay compensation
 
 Added automatic loop-delay measurement, manual offset, multi-bit SSP scheduling, and UVM transmit diagnostics. Added FD transmitter tolerance for a second CRC delimiter bit before ACK. [Integration](spec/transmitter_delay_compensation.md). Runtime qualification deferred.
+
+## CAN overload and restricted operation
+
+Added requested and reactive overload flags, bounded delimiter and intermission recovery, optional passive overload decoding, and restricted reception with ACK and frozen fault counters. [Integration](spec/overload_restricted.md). Runtime qualification deferred.
