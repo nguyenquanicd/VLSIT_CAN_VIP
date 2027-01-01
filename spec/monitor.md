@@ -14,6 +14,8 @@ The base driver calls item_done at completion, including cancellation. The compl
 
 Each published object is a new observation. Call clone() before retaining or modifying a received transaction.
 
+For overloads that follow a nominal-rate error, enable [passive error-spacing observation](passive_error_spacing.md).
+
 ## Integration
 
 Set nominal_ticks, data_ticks and sample_percent. Use a common integer reference clock. CRC is the received value.

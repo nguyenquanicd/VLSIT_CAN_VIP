@@ -161,7 +161,10 @@ class can_monitor extends uvm_monitor;
       publish(partial);
     end
     flush_decoder();
-    if(reset) begin overload_frames=0; overload_malformed=0; end
+    if(reset) begin
+      overload_frames=0; overload_malformed=0;
+      error_delimiters=0; error_spacing_malformed=0; overload_after_error_delimiter=0;
+    end
   endfunction
   function new(string name,uvm_component parent);
     super.new(name,parent); transfers=new("transfers",this);
@@ -198,15 +201,18 @@ class can_monitor extends uvm_monitor;
   int sample_in,remaining,period,header,body_end,run,tail,crc_width,crc_bits;
   longint unsigned idle_run;
   bit previous_bit,expect_final_stuff,extra_crc_delimiter;
-  typedef enum {GAP_NONE,GAP_INTERMISSION,GAP_FLAG,GAP_DELIMITER} gap_state_t;
+  typedef enum {GAP_NONE,GAP_INTERMISSION,GAP_FLAG,GAP_DELIMITER,
+                GAP_ERROR_FLAG,GAP_ERROR_DELIMITER} gap_state_t;
   gap_state_t gap_state;
   int unsigned gap_countdown,gap_recessive,gap_dominant,gap_frames;
   int unsigned overload_frames=0,overload_malformed=0;
+  int unsigned error_delimiters=0,error_spacing_malformed=0,overload_after_error_delimiter=0;
+  int unsigned error_gap_bits;
   function void flush_decoder();
 
     frame=null; previous=1; idle_run=64'd3*cfg.nominal_ticks;
     gap_state=GAP_NONE; gap_countdown=0;
-    gap_recessive=0; gap_dominant=0; gap_frames=0;
+    gap_recessive=0; gap_dominant=0; gap_frames=0; error_gap_bits=0;
   endfunction
 
   function int bytes_for(logic [3:0] code,bit fd);
@@ -255,6 +261,14 @@ class can_monitor extends uvm_monitor;
     end
     if(frame.crc!==residue) begin frame.malformed=1; frame.reason="CRC mismatch"; end
   endfunction
+  function void begin_error_spacing(input string reason);
+    frame.malformed=1; frame.reason=reason;
+    publish(frame); frame=null; idle_run=0;
+    gap_state=GAP_ERROR_FLAG;
+    gap_countdown=cfg.nominal_ticks-1;
+    gap_frames=0; gap_recessive=0; gap_dominant=0; error_gap_bits=0;
+  endfunction
+
   function void take_bit(logic v);
     int index;
     if($isunknown(v)) begin terminate_partial(0); idle_run=0; return; end
@@ -265,7 +279,13 @@ class can_monitor extends uvm_monitor;
           return;
         end
         frame.acknowledged=!v;
-      end else if(!v && !(cfg.monitor_overload && tail==10)) frame.malformed=1;
+      end else if(!v && !(cfg.monitor_overload && tail==10)) begin
+        if(cfg.monitor_error_spacing && !fast_phase && tail!=10) begin
+          begin_error_spacing("dominant bit in fixed recessive field");
+          return;
+        end
+        frame.malformed=1;
+      end
       if(tail==10) begin
         check_integrity();
         if(cfg.monitor_overload && !frame.malformed) begin
@@ -292,7 +312,12 @@ class can_monitor extends uvm_monitor;
     end
     wire_body.push_back(v);
     if(run==5) begin
-      if(v==previous_bit) begin terminate_partial(0); idle_run=0; return; end
+      if(v==previous_bit) begin
+        if(cfg.monitor_error_spacing && !fast_phase && v===0)
+          begin_error_spacing("dominant stuff violation");
+        else begin terminate_partial(0); idle_run=0; end
+        return;
+      end
       previous_bit=v; run=1; frame.stuff_count++;
       if(expect_final_stuff) tail=1;
       return;
@@ -340,7 +365,13 @@ class can_monitor extends uvm_monitor;
   function void monitor_interframe(logic level);
     if(gap_countdown) begin gap_countdown--; return; end
     gap_countdown=cfg.nominal_ticks-1;
-    if($isunknown(level)) begin
+    if(gap_state inside {GAP_ERROR_FLAG,GAP_ERROR_DELIMITER}) begin
+      error_gap_bits++;
+      if($isunknown(level) || error_gap_bits>cfg.monitor_error_budget) begin
+        error_spacing_malformed++;
+        gap_state=GAP_NONE; idle_run=0; return;
+      end
+    end else if($isunknown(level)) begin
       if(gap_state!=GAP_INTERMISSION) overload_malformed++;
       gap_state=GAP_NONE; idle_run=0; return;
     end
@@ -359,8 +390,32 @@ class can_monitor extends uvm_monitor;
           sampled_bit=1;
           remaining=period-sample_in-1;
           if(!remaining) begin_bit();
-        end else begin
+        end else if(cfg.monitor_overload) begin
           gap_state=GAP_FLAG; gap_dominant=1;
+        end else begin
+          gap_state=GAP_NONE; idle_run=0;
+        end
+      end
+      GAP_ERROR_FLAG: if(level===1) begin
+        gap_state=GAP_ERROR_DELIMITER; gap_recessive=1;
+      end
+      GAP_ERROR_DELIMITER: begin
+        if(level===1) begin
+          gap_recessive++;
+          if(gap_recessive==8) begin
+            error_delimiters++;
+            gap_state=GAP_INTERMISSION; gap_recessive=0;
+          end
+        end else if(gap_recessive==7) begin
+          if(cfg.monitor_overload) begin
+            overload_after_error_delimiter++;
+            gap_state=GAP_FLAG; gap_dominant=0;
+          end else begin
+            gap_state=GAP_NONE; idle_run=0;
+          end
+        end else begin
+          error_spacing_malformed++;
+          gap_state=GAP_ERROR_FLAG; gap_recessive=0;
         end
       end
       GAP_FLAG: begin

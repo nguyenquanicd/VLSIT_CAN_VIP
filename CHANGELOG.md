@@ -1,5 +1,7 @@
 # Unreleased
 
+Added optional passive tracking of CAN error delimiters and overloads triggered at the delimiter boundary.
+
 Initial unverified initiator and pin monitor preview.
 
 ## Unreleased block API

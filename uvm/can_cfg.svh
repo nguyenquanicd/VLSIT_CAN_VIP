@@ -13,10 +13,13 @@ class can_cfg extends uvm_object;
   int unsigned drain_time_ns=0,decode_limit=200000;
   bit trace_en=0,en_monitor_ap=1,en_cov=1;
   bit monitor_overload,monitor_non_iso_fd;
+  bit monitor_error_spacing;
+  int unsigned monitor_error_budget=64;
   virtual function void validate();
     if(vif==null || !max_cycles || !(mode inside {UVM_ACTIVE,UVM_PASSIVE})
        || nominal_ticks>32'h3fffffff || data_ticks>32'h3fffffff ||
-       data_sample_percent>=100 || !nominal_ticks || !data_ticks || sample_percent>=100 || sample_percent==0)
+       data_sample_percent>=100 || (monitor_error_spacing && monitor_error_budget<14) ||
+       !nominal_ticks || !data_ticks || sample_percent>=100 || sample_percent==0)
       `uvm_fatal("CAN_VIP_CFG","Invalid interface, mode, watchdog or decoder format")
   endfunction
   function new(string name="can_cfg"); super.new(name); endfunction
