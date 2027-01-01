@@ -129,3 +129,7 @@ Added automatic loop-delay measurement, manual offset, multi-bit SSP scheduling,
 ## CAN overload and restricted operation
 
 Added requested and reactive overload flags, bounded delimiter and intermission recovery, optional passive overload decoding, and restricted reception with ACK and frozen fault counters. [Integration](spec/overload_restricted.md). Runtime qualification deferred.
+
+## Bosch non-ISO CAN FD
+
+Add optional predecessor-format transmission, reception and passive CRC decoding. See [non-ISO CAN FD](spec/non_iso_fd.md).

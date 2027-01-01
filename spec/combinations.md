@@ -84,3 +84,7 @@ See [manual and automatic CAN FD SSP timing](transmitter_delay_compensation.md).
 ## Overload frames and restricted operation
 
 See [nominal overload intermission and ACK-only restricted reception](overload_restricted.md). Runtime qualification remains NOT_RUN.
+
+## Non-ISO CAN FD
+
+See [Bosch non-ISO CAN FD](non_iso_fd.md) for the optional predecessor frame format.

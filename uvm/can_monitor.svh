@@ -10,6 +10,7 @@ class can_transfer extends uvm_sequence_item;
   logic extended_id;
   logic remote_frame;
   logic fd;
+  bit non_iso_fd;
   logic brs;
   logic esi;
   logic acknowledged;
@@ -37,7 +38,7 @@ class can_transfer extends uvm_sequence_item;
     dlc=source.dlc;
     extended_id=source.extended_id;
     remote_frame=source.remote_frame;
-    fd=source.fd;
+    fd=source.fd; non_iso_fd=source.non_iso_fd;
     brs=source.brs;
     esi=source.esi;
     acknowledged=source.acknowledged;
@@ -54,7 +55,7 @@ class can_transfer extends uvm_sequence_item;
     if(dlc!==other.dlc) return 0;
     if(extended_id!==other.extended_id) return 0;
     if(remote_frame!==other.remote_frame) return 0;
-    if(fd!==other.fd) return 0;
+    if(fd!==other.fd || non_iso_fd!=other.non_iso_fd) return 0;
     if(brs!==other.brs) return 0;
     if(esi!==other.esi) return 0;
     if(acknowledged!==other.acknowledged) return 0;
@@ -80,7 +81,7 @@ class can_transfer extends uvm_sequence_item;
     text={text,$sformatf(" esi=%0h",esi)};
     text={text,$sformatf(" acknowledged=%0h",acknowledged)};
     text={text,$sformatf(" crc=%0h",crc)};
-    text={text,$sformatf(" stuff_count=%0h",stuff_count)};
+    text={text,$sformatf(" stuff_count=%0h non_iso_fd=%0b",stuff_count,non_iso_fd)};
     text={text,$sformatf(" stuff_code=%0h",stuff_code)};
     text={text," ",reason};
     return text;
@@ -103,6 +104,7 @@ class can_transfer extends uvm_sequence_item;
     recorder.record_field("acknowledged",acknowledged,$bits(acknowledged),UVM_HEX);
     recorder.record_field("crc",crc,$bits(crc),UVM_HEX);
     recorder.record_field("stuff_count",stuff_count,$bits(stuff_count),UVM_HEX);
+    recorder.record_field("non_iso_fd",non_iso_fd,1,UVM_BIN);
     recorder.record_field("stuff_code",stuff_code,$bits(stuff_code),UVM_HEX);
     recorder.record_field("late_ticks",late_ticks,64,UVM_DEC);
     recorder.record_field("early_ticks",early_ticks,64,UVM_DEC);
@@ -226,15 +228,17 @@ class can_monitor extends uvm_monitor;
     bit [20:0] residue,poly;
     bit feedback;
     bit [3:0] sbc;
+    int stuff_width;
     if(frame.fd) begin
       poly=crc_width==17?21'h1685b:21'h102899;
-      residue=1<<(crc_width-1);
+      stuff_width=frame.non_iso_fd?0:4;
+      residue=frame.non_iso_fd?'0:21'd1<<(crc_width-1);
       sbc[3:1]=frame.stuff_count[2:0]^(frame.stuff_count[2:0]>>1);
       sbc[0]=^sbc[3:1];
-      if(sbc!==frame.stuff_code) begin
+      if(stuff_width && sbc!==frame.stuff_code) begin
         frame.malformed=1; frame.reason="stuff count or parity";
       end
-      for(int j=0;j<wire_body.size()+4;j++) begin
+      for(int j=0;j<wire_body.size()+stuff_width;j++) begin
         feedback=residue[crc_width-1] ^
           (j<wire_body.size()?wire_body[j]:frame.stuff_code[wire_body.size()+3-j]);
         residue<<=1;
@@ -274,13 +278,15 @@ class can_monitor extends uvm_monitor;
       return;
     end
     if(frame.fd && body_end && raw.size()==body_end) begin
+      int stuff_width;
+      stuff_width=frame.non_iso_fd?0:4;
       if(crc_bits%5==0) begin
         if(v==previous_bit) frame.malformed=1;
       end else begin
         index=crc_bits-crc_bits/5-1;
-        if(index<4) frame.stuff_code[3-index]=v;
-        else frame.crc[crc_width+3-index]=v;
-        if(index==crc_width+3) tail=1;
+        if(index<stuff_width) frame.stuff_code[3-index]=v;
+        else frame.crc[crc_width+stuff_width-1-index]=v;
+        if(index==crc_width+stuff_width-1) tail=1;
       end
       previous_bit=v; crc_bits++; return;
     end
@@ -299,6 +305,7 @@ class can_monitor extends uvm_monitor;
       frame.identifier=(frame.identifier<<1)|v;
     if(index==(frame.extended_id?33:14)) begin
       frame.fd=v;
+      frame.non_iso_fd=v && cfg.monitor_non_iso_fd;
       frame.remote_frame=!v && raw[frame.extended_id?32:12];
       header=frame.extended_id?(v?41:39):(v?22:19);
     end

@@ -120,6 +120,8 @@ interface can_responder_if  (
   endfunction
   bit auto_error_flags=0;
   bit restricted_operation,restricted_resync;
+  // Bosch predecessor FD format. Configure while the bus is idle.
+  bit non_iso_fd;
   bit overload_enabled,gap_idle,gap_sof,gap_resync;
   int unsigned overload_requested,overload_sent,overload_reactive,overload_timeouts;
   int unsigned overload_budget=128;
@@ -542,7 +544,7 @@ interface can_responder_if  (
     bit raw[$],coded[$],prev,feedback;
     bit [3:0] dlc,sbc;
     bit [20:0] crc,poly;
-    int width,stuffs,streak,rate_index,rate_index_coded,res_index_coded,base_tail;
+    int width,stuff_width,stuffs,streak,rate_index,rate_index_coded,res_index_coded,base_tail;
     int unsigned failed_position,late_position;
     bit use_tdc,mismatch,late_error;
     tdc_queue_t pending;
@@ -554,6 +556,7 @@ interface can_responder_if  (
     clear_tdc_observations();
     if(restricted_operation || tx_errors>=256 || !valid_frame(frame,ide,brs,classical,rtr) || !nominal_ticks || !data_ticks) return;
     dlc=frame.count;
+    stuff_width=non_iso_fd?0:4;
     late_error=0; late_position=0;
     use_tdc=!classical && brs && tdc_mode!=TDC_DISABLED;
     if(use_tdc && !tdc_timing_valid()) begin
@@ -616,8 +619,8 @@ interface can_responder_if  (
       sbc[3:1]=stuffs[2:0]^(stuffs[2:0]>>1); sbc[0]=^sbc[3:1];
       width=frame.data.size()<=16?17:21;
       poly=width==17?21'h1685b:21'h102899;
-      crc=1<<(width-1);
-      for(int i=0;i<coded.size()+4;i++) begin
+      crc=non_iso_fd?'0:21'd1<<(width-1);
+      for(int i=0;i<coded.size()+stuff_width;i++) begin
         feedback=crc[width-1]^(i<coded.size()?coded[i]:sbc[3-i+coded.size()]);
         crc<<=1; if(feedback) crc^=poly;
       end
@@ -690,7 +693,7 @@ interface can_responder_if  (
       int ticks;
       ticks=brs?data_ticks:nominal_ticks;
       sampling_fast=brs;
-      if(!classical) for(int i=0;i<width+4;i++) begin
+      if(!classical) for(int i=0;i<width+stuff_width;i++) begin
         if(i%4==0) begin
           expected=!link.tx;
           if(use_tdc) begin
@@ -703,7 +706,7 @@ interface can_responder_if  (
             end
           end
         end
-        expected=i<4?sbc[3-i]:crc[width+3-i];
+        expected=i<stuff_width?sbc[3-i]:crc[width+stuff_width-1-i];
         if(use_tdc) begin
           tdc_bit(expected,coded.size()+i+i/4+1,pending,late_error,late_position,mismatch,failed_position);
           if(mismatch) begin fail_tx(failed_position,nominal_ticks); return; end
@@ -715,7 +718,7 @@ interface can_responder_if  (
         end
       end
       // Number of transmitted bits before the CRC delimiter.
-      base_tail=coded.size()+(classical?0:width+4+(width+7)/4);
+      base_tail=coded.size()+(classical?0:width+stuff_width+(width+stuff_width+3)/4);
       link.tx=1;
       if(use_tdc) begin
         tdc_wait(data_ns*data_sample,pending,mismatch,failed_position);
@@ -883,7 +886,7 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
     logic v;
     bit [3:0] sbc;
     bit [20:0] crc,poly;
-    int width,header,streak,stuffs,n,period,dlc,base;
+    int width,stuff_width,header,streak,stuffs,n,period,dlc,base;
     wire_prefix_t input_bits;
     input_bits=prefix;
     frame=new(); link.tx=1;
@@ -971,7 +974,7 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
         dlc=0;
         for(int i=header-4;i<header;i++) dlc=2*dlc+raw[i];
         n=header+8*fd_length(dlc);
-        frame.count=dlc; frame.meta={1'b1,1'b0,ide,fast,raw[header-5]};
+        frame.count=dlc; frame.meta={non_iso_fd,1'b1,1'b0,ide,fast,raw[header-5]};
         for(int i=1;i<=11;i++) frame.id=(frame.id<<1)|raw[i];
         if(ide) for(int i=14;i<=31;i++) frame.id=(frame.id<<1)|raw[i];
       end
@@ -983,12 +986,13 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
     end
     width=fd_length(dlc)<=16?17:21;
     poly=width==17?21'h1685b:21'h102899;
-    crc=1<<(width-1);
+    stuff_width=non_iso_fd?0:4;
+    crc=non_iso_fd?'0:21'd1<<(width-1);
     foreach(coded[i]) begin
       fb=crc[width-1]^coded[i]; crc<<=1; if(fb) crc^=poly;
     end
     sbc[3:1]=stuffs[2:0]^(stuffs[2:0]>>1); sbc[0]=^sbc[3:1];
-    for(int i=0;i<width+4;i++) begin
+    for(int i=0;i<width+stuff_width;i++) begin
       if(i%4==0) begin
         sample_fd(period,v);
         if(v!==!prior) begin
@@ -999,10 +1003,10 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
         end
       end
       sample_fd(period,v); prior=v;
-      if(i<4) begin
+      if(i<stuff_width) begin
         if(v!==sbc[3-i]) frame.code=5;
         fb=crc[width-1]^v; crc<<=1; if(fb) crc^=poly;
-      end else if(v!==crc[width+3-i]) frame.code=6;
+      end else if(v!==crc[width+stuff_width-1-i]) frame.code=6;
     end
     if(sampling_fast) sample_fd(data_ticks,v,0,nominal_ticks);
     else sample_fd(nominal_ticks,v);
