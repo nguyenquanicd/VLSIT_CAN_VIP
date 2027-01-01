@@ -164,6 +164,7 @@ class can_monitor extends uvm_monitor;
     if(reset) begin
       overload_frames=0; overload_malformed=0;
       error_delimiters=0; error_spacing_malformed=0; overload_after_error_delimiter=0;
+      fast_error_reacquisitions=0;
     end
   endfunction
   function new(string name,uvm_component parent);
@@ -202,17 +203,19 @@ class can_monitor extends uvm_monitor;
   longint unsigned idle_run;
   bit previous_bit,expect_final_stuff,extra_crc_delimiter;
   typedef enum {GAP_NONE,GAP_INTERMISSION,GAP_FLAG,GAP_DELIMITER,
-                GAP_ERROR_FLAG,GAP_ERROR_DELIMITER} gap_state_t;
+                GAP_ERROR_SYNC,GAP_ERROR_FLAG,GAP_ERROR_DELIMITER} gap_state_t;
   gap_state_t gap_state;
   int unsigned gap_countdown,gap_recessive,gap_dominant,gap_frames;
   int unsigned overload_frames=0,overload_malformed=0;
   int unsigned error_delimiters=0,error_spacing_malformed=0,overload_after_error_delimiter=0;
-  int unsigned error_gap_bits;
+  int unsigned error_gap_bits,fast_error_reacquisitions=0;
+  longint unsigned fast_error_ticks_left;
   function void flush_decoder();
 
     frame=null; previous=1; idle_run=64'd3*cfg.nominal_ticks;
     gap_state=GAP_NONE; gap_countdown=0;
     gap_recessive=0; gap_dominant=0; gap_frames=0; error_gap_bits=0;
+    fast_error_ticks_left=0;
   endfunction
 
   function int bytes_for(logic [3:0] code,bit fd);
@@ -264,7 +267,8 @@ class can_monitor extends uvm_monitor;
   function void begin_error_spacing(input string reason);
     frame.malformed=1; frame.reason=reason;
     publish(frame); frame=null; idle_run=0;
-    gap_state=GAP_ERROR_FLAG;
+    gap_state=fast_phase?GAP_ERROR_SYNC:GAP_ERROR_FLAG;
+    fast_error_ticks_left=fast_phase ? longint'(cfg.monitor_error_budget)*cfg.nominal_ticks : 0;
     gap_countdown=cfg.nominal_ticks-1;
     gap_frames=0; gap_recessive=0; gap_dominant=0; error_gap_bits=0;
   endfunction
@@ -280,7 +284,7 @@ class can_monitor extends uvm_monitor;
         end
         frame.acknowledged=!v;
       end else if(!v && !(cfg.monitor_overload && tail==10)) begin
-        if(cfg.monitor_error_spacing && !fast_phase && tail!=10) begin
+        if(cfg.monitor_error_spacing && tail!=10) begin
           begin_error_spacing("dominant bit in fixed recessive field");
           return;
         end
@@ -301,7 +305,13 @@ class can_monitor extends uvm_monitor;
       int stuff_width;
       stuff_width=frame.non_iso_fd?0:4;
       if(crc_bits%5==0) begin
-        if(v==previous_bit) frame.malformed=1;
+        if(v==previous_bit) begin
+          if(cfg.monitor_error_spacing && fast_phase && v===0) begin
+            begin_error_spacing("dominant FD CRC fixed stuff violation");
+            return;
+          end
+          frame.malformed=1;
+        end
       end else begin
         index=crc_bits-crc_bits/5-1;
         if(index<stuff_width) frame.stuff_code[3-index]=v;
@@ -313,7 +323,7 @@ class can_monitor extends uvm_monitor;
     wire_body.push_back(v);
     if(run==5) begin
       if(v==previous_bit) begin
-        if(cfg.monitor_error_spacing && !fast_phase && v===0)
+        if(cfg.monitor_error_spacing && v===0)
           begin_error_spacing("dominant stuff violation");
         else begin terminate_partial(0); idle_run=0; end
         return;
@@ -363,6 +373,25 @@ class can_monitor extends uvm_monitor;
   endfunction
 
   function void monitor_interframe(logic level);
+    bit fast_recovery;
+    fast_recovery=gap_state==GAP_ERROR_SYNC ||
+      (gap_state inside {GAP_ERROR_FLAG,GAP_ERROR_DELIMITER} && fast_error_ticks_left!=0);
+    if(fast_recovery) begin
+      if(fast_error_ticks_left<=1 || $isunknown(level)) begin
+        error_spacing_malformed++;
+        gap_state=GAP_NONE; idle_run=0; return;
+      end
+      fast_error_ticks_left--;
+      if(gap_state==GAP_ERROR_SYNC) begin
+        // Anchor the nominal sample point to the end of the dominant burst.
+        if(!(previous===0 && level===1)) return;
+        gap_state=GAP_ERROR_FLAG;
+        gap_countdown=cfg.sample_tick(0);
+      end else if(gap_state==GAP_ERROR_FLAG && level===0) begin
+        gap_state=GAP_ERROR_SYNC;
+        return;
+      end
+    end
     if(gap_countdown) begin gap_countdown--; return; end
     gap_countdown=cfg.nominal_ticks-1;
     if(gap_state inside {GAP_ERROR_FLAG,GAP_ERROR_DELIMITER}) begin
@@ -404,6 +433,7 @@ class can_monitor extends uvm_monitor;
           gap_recessive++;
           if(gap_recessive==8) begin
             error_delimiters++;
+            if(fast_recovery) fast_error_reacquisitions++;
             gap_state=GAP_INTERMISSION; gap_recessive=0;
           end
         end else if(gap_recessive==7) begin
@@ -415,7 +445,7 @@ class can_monitor extends uvm_monitor;
           end
         end else begin
           error_spacing_malformed++;
-          gap_state=GAP_ERROR_FLAG; gap_recessive=0;
+          gap_state=fast_recovery?GAP_ERROR_SYNC:GAP_ERROR_FLAG; gap_recessive=0;
         end
       end
       GAP_FLAG: begin
