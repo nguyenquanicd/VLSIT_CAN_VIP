@@ -79,7 +79,8 @@ module can_standby_link #(
     parameter int unsigned RX_FILTER_TICKS=2,
     parameter bit SINGLE_DOMINANT_WAKE=0,
     parameter int unsigned NORMAL_START_TICKS=0,
-    parameter int unsigned TXD_DOMINANT_LIMIT=0
+    parameter int unsigned TXD_DOMINANT_LIMIT=0,
+    parameter bit PATTERN_WAKE_ENABLE=1
 ) (
     input  logic clk, rst_n, standby, txd, bus_rx,
     output wire rxd, drive_dominant, normal_ready,
@@ -95,7 +96,7 @@ module can_standby_link #(
     .WINDOW_TICKS(WINDOW_TICKS), .RX_FILTER_TICKS(RX_FILTER_TICKS),
     .SINGLE_DOMINANT_WAKE(SINGLE_DOMINANT_WAKE)
   ) wake_monitor (
-    .clk(clk), .rst_n(rst_n), .arm(standby), .bus_rx(bus_rx),
+    .clk(clk), .rst_n(rst_n), .arm(standby && PATTERN_WAKE_ENABLE), .bus_rx(bus_rx),
     .wake_detected(wake_detected), .wake_pulse(wake_pulse), .standby_rxd(standby_rxd)
   );
 

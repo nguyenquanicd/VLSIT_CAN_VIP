@@ -147,6 +147,10 @@ class can_monitor extends uvm_monitor;
     item.finished=$time; outstanding=active_items.size();
     if(item.aborted_by_reset) item.reason="reset";
     else if(item.malformed && !item.reason.len()) item.reason="framing";
+    if(item==frame && wake_frame_pending) begin
+      wake_frame_pending=0;
+      if(!item.aborted_by_reset && item.malformed) cfg.selective_wake.frame_error();
+    end
     internal_ap.write(item);
     post_observe(item);
     if(cfg.trace_en) `uvm_info("OBSERVED",item.convert2string(),UVM_MEDIUM)
@@ -180,6 +184,10 @@ class can_monitor extends uvm_monitor;
     forever begin
       @(cfg.vif.mon);
       cycle_count++;
+      if(cfg.selective_wake!=null) begin
+        cfg.selective_wake.sample(cfg.vif.mon.rst_n,cfg.vif.mon.rx);
+        if(!cfg.selective_wake.armed) wake_frame_pending=0;
+      end
       if(cfg.vif.mon.rst_n!==1) begin
         if(!in_reset) terminate_partial(1);
         in_reset=1; continue;
@@ -201,7 +209,7 @@ class can_monitor extends uvm_monitor;
   logic raw[$],previous;
   int sample_in,remaining,period,header,body_end,run,tail,crc_width,crc_bits;
   longint unsigned idle_run;
-  bit previous_bit,expect_final_stuff,extra_crc_delimiter;
+  bit previous_bit,expect_final_stuff,extra_crc_delimiter,wake_frame_pending;
   typedef enum {GAP_NONE,GAP_INTERMISSION,GAP_FLAG,GAP_DELIMITER,
                 GAP_ERROR_SYNC,GAP_ERROR_FLAG,GAP_ERROR_DELIMITER} gap_state_t;
   gap_state_t gap_state;
@@ -213,6 +221,7 @@ class can_monitor extends uvm_monitor;
   function void flush_decoder();
 
     frame=null; previous=1; idle_run=64'd3*cfg.nominal_ticks;
+    wake_frame_pending=0;
     gap_state=GAP_NONE; gap_countdown=0;
     gap_recessive=0; gap_dominant=0; gap_frames=0; error_gap_bits=0;
     fast_error_ticks_left=0;
@@ -233,6 +242,30 @@ class can_monitor extends uvm_monitor;
     sampled_bit=0; corrected=0; remaining=period;
   endfunction
   bit wire_body[$];
+  function bit [14:0] classical_crc();
+    bit [14:0] residue;
+    bit feedback;
+    residue=0;
+    for(int j=0;j<body_end;j++) begin
+      feedback=residue[14]^raw[j];
+      residue<<=1;
+      if(feedback) residue^=15'h4599;
+    end
+    return residue;
+  endfunction
+
+  function void check_wake_delimiter(input logic delimiter);
+    if(!wake_frame_pending) return;
+    wake_frame_pending=0;
+    if(delimiter!==1'b1 || frame.crc!=={6'b0,classical_crc()} ||
+       (frame.extended_id && {raw[12],raw[34]}!==2'b10)) begin
+      cfg.selective_wake.frame_error();
+      return;
+    end
+    cfg.selective_wake.classical_frame(frame.extended_id,frame.remote_frame,
+                                       frame.identifier,frame.dlc,frame.words);
+  endfunction
+
   function void check_integrity();
     bit [20:0] residue,poly;
     bit feedback;
@@ -254,14 +287,7 @@ class can_monitor extends uvm_monitor;
         if(feedback) residue^=poly;
       end
       if(crc_width==17) residue[20:17]=0;
-    end else begin
-      residue=0;
-      for(int j=0;j<body_end;j++) begin
-        feedback=residue[14]^raw[j];
-        residue=(residue<<1)&21'h7fff;
-        if(feedback) residue^=21'h4599;
-      end
-    end
+    end else residue={6'b0,classical_crc()};
     if(frame.crc!==residue) begin frame.malformed=1; frame.reason="CRC mismatch"; end
   endfunction
   function void begin_error_spacing(input string reason);
@@ -277,6 +303,7 @@ class can_monitor extends uvm_monitor;
     int index;
     if($isunknown(v)) begin terminate_partial(0); idle_run=0; return; end
     if(tail) begin
+      if(tail==1) check_wake_delimiter(v);
       if(tail==2) begin
         if(frame.fd && v===1 && !extra_crc_delimiter) begin
           extra_crc_delimiter=1;
@@ -340,6 +367,10 @@ class can_monitor extends uvm_monitor;
       frame.identifier=(frame.identifier<<1)|v;
     if(index==(frame.extended_id?33:14)) begin
       frame.fd=v;
+      if(v && wake_frame_pending) begin
+        wake_frame_pending=0;
+        cfg.selective_wake.fd_frame();
+      end
       frame.non_iso_fd=v && cfg.monitor_non_iso_fd;
       frame.remote_frame=!v && raw[frame.extended_id?32:12];
       header=frame.extended_id?(v?41:39):(v?22:19);
@@ -365,6 +396,8 @@ class can_monitor extends uvm_monitor;
   endfunction
   function void start_frame();
     frame=begin_transfer("can_frame");
+    wake_frame_pending=0;
+    if(cfg.selective_wake!=null) wake_frame_pending=cfg.selective_wake.armed;
     frame.fd=0; frame.brs=0; frame.esi=0; frame.remote_frame=0; frame.identifier=0; frame.crc=0;
     frame.stuff_code=0; frame.stuff_count=0;
     raw.delete(); wire_body.delete(); run=0;

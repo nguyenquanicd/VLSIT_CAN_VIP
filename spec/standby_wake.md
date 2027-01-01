@@ -31,7 +31,7 @@ Upon qualification, `wake_pulse` asserts for one sample period and `wake_detecte
 
 Set a nonzero `TXD_DOMINANT_LIMIT` to release the bus after that many consecutive dominant TXD samples in Normal mode. The local drive remains disabled until TXD is sampled recessive, Normal mode is exited or reset occurs. `txd_timed_out` exposes the fault. A different node can still hold the bus dominant. A zero limit leaves the dominant timeout disabled.
 
-The link models digital bus levels and timing. Frame-selective wake, electrical characteristics and device-specific power pins remain outside this implementation. Runtime qualification remains NOT_RUN.
+For frame-selective wake, see [CAN selective wake-up frames](selective_wake.md). The link models digital bus levels and timing. Runtime qualification remains NOT_RUN.
 
 [NXP TJA1044 datasheet, Standby, wake-up window and TXD dominant timeout](https://www.nxp.com/docs/en/data-sheet/TJA1044.pdf#page=6)
 

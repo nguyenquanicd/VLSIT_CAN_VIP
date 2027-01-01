@@ -1,6 +1,7 @@
 class can_cfg extends uvm_object;
   `uvm_object_utils(can_cfg)
   virtual can_if vif;
+  virtual can_selective_wake_if selective_wake;
   uvm_active_passive_enum mode=UVM_PASSIVE;
   int unsigned max_cycles=200000;
   int unsigned nominal_ticks=1,data_ticks=1,sample_percent=75;
