@@ -228,6 +228,10 @@ class can_monitor extends uvm_monitor;
     frame=null; previous=1; idle_run=64'd3*cfg.nominal_ticks;
     wake_frame_pending=0;
     gap_state=GAP_NONE; gap_countdown=0;
+    if(cfg.monitor_fd_tolerant_classical) begin
+      gap_state=GAP_PROTOCOL_INTEGRATION;
+      idle_run=0;
+    end
     gap_recessive=0; gap_dominant=0; gap_frames=0; error_gap_bits=0;
     fast_error_ticks_left=0;
   endfunction
@@ -376,19 +380,25 @@ class can_monitor extends uvm_monitor;
         wake_frame_pending=0;
         cfg.selective_wake.fd_frame();
       end
-      frame.non_iso_fd=v && cfg.monitor_non_iso_fd;
+      frame.non_iso_fd=v && cfg.monitor_non_iso_fd && !cfg.monitor_fd_tolerant_classical;
       frame.remote_frame=!v && raw[frame.extended_id?32:12];
       header=frame.extended_id?(v?41:39):(v?22:19);
     end
     if(!header) return;
-    if(frame.fd && index==header-7 && v===1) begin
+    if(frame.fd && index==header-(cfg.monitor_fd_tolerant_classical?8:7) && v===1) begin
       frame.protocol_exception=!frame.non_iso_fd;
       if(frame.protocol_exception && cfg.monitor_protocol_exception_enable) begin
-        frame.reason="CAN FD protocol exception";
+        frame.reason=cfg.monitor_fd_tolerant_classical?"FD-tolerant node observed FDF":
+                                                       "CAN FD protocol exception";
         publish(frame); frame=null; idle_run=0;
         gap_state=GAP_PROTOCOL_INTEGRATION;
-      end else if(cfg.monitor_error_spacing) begin_error_spacing("recessive CAN FD res bit");
-      else terminate_partial(0,"recessive CAN FD res bit");
+      end else begin
+        string reason;
+        reason=cfg.monitor_fd_tolerant_classical?"recessive FDF in Classical receive mode":
+                                                  "recessive CAN FD res bit";
+        if(cfg.monitor_error_spacing) begin_error_spacing(reason);
+        else terminate_partial(0,reason);
+      end
       return;
     end
     if(frame.fd && index==header-6) frame.brs=v;

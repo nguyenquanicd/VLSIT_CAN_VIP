@@ -15,6 +15,7 @@ class can_cfg extends uvm_object;
   bit trace_en=0,en_monitor_ap=1,en_cov=1;
   bit monitor_overload,monitor_non_iso_fd;
   bit monitor_protocol_exception_enable=1;
+  bit monitor_fd_tolerant_classical;
   bit monitor_error_spacing;
   int unsigned monitor_error_budget=64;
   virtual function void validate();

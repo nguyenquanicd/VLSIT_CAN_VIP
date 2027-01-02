@@ -124,13 +124,14 @@ interface can_responder_if  (
   bit restricted_operation,restricted_resync;
   // Bosch predecessor FD format. Configure while the bus is idle.
   bit non_iso_fd;
+  bit fd_tolerant_classical;
   bit protocol_exception_enable=1;
   bit protocol_exception_integrating;
   int unsigned protocol_exception_events=0,protocol_exception_idle_bits=0;
   longint unsigned protocol_exception_dominant_epoch=0;
   always @(rx) if(rx!==1) protocol_exception_dominant_epoch++;
   always @(negedge rst_n) begin
-    protocol_exception_integrating=0;
+    protocol_exception_integrating=fd_tolerant_classical;
     protocol_exception_events=0;
     protocol_exception_idle_bits=0;
   end
@@ -323,7 +324,11 @@ interface can_responder_if  (
     if(recessive_at_boundary && level===1 && rx===1 &&
        protocol_exception_dominant_epoch==epoch) protocol_exception_idle_bits++;
     else protocol_exception_idle_bits=0;
-    if(protocol_exception_idle_bits==11) protocol_exception_integrating=0;
+    if(protocol_exception_idle_bits==11) begin
+      protocol_exception_integrating=0;
+      restricted_resync=0;
+      gap_resync=0;
+    end
   endtask
 
   task automatic recover_window(input int unsigned nominal_ticks,
@@ -584,7 +589,7 @@ interface can_responder_if  (
   function automatic bit valid_frame(input packet frame,input bit ide,brs,classical,rtr);
     if(frame==null || frame.count>15 || frame.id>(ide?'h1fffffff:'h7ff)) return 0;
     if(classical) return !brs && frame.data.size()==(rtr?0:(frame.count>8?8:frame.count));
-    return !rtr && frame.data.size()==fd_length(frame.count);
+    return !fd_tolerant_classical && !rtr && frame.data.size()==fd_length(frame.count);
   endfunction
   task automatic fd_send(input packet frame,input bit ide,brs,esi,
                          input int unsigned nominal_ticks,data_ticks,output bit ack,
@@ -717,7 +722,8 @@ interface can_responder_if  (
       if(use_tdc && i==res_index_coded && !tdc_valid) begin
         fail_tx(i,nominal_ticks); return;
       end
-      if(follow_winner && i<=last_arbitration_bit) sampled.push_back(observed);
+      if((follow_winner || fd_tolerant_classical) && i<=last_arbitration_bit)
+        sampled.push_back(observed);
       if(observed!==coded[i]) begin
         link.tx=1; lost_at=i;
         arbitration_lost=arbitration_slot.exists(i) && coded[i] && observed===0;
@@ -725,7 +731,7 @@ interface can_responder_if  (
         if(arbitration_stuff.exists(i) && observed===0) begin
           fault_active=node_state()==ERROR_ACTIVE; fault_tx=1; fault_ack=0;
         end else record_event(1,0,arbitration_lost,0);
-        if(arbitration_lost && follow_winner) begin
+        if(arbitration_lost && (follow_winner || fd_tolerant_classical)) begin
           packet winner;
           decode_wire(nominal_ticks,data_ticks,ack_winner,winner,sampled);
           sampling_fast=0;
@@ -833,7 +839,7 @@ interface can_responder_if  (
     retry_boundary=0; gap_idle=0; gap_sof=0; gap_resync=0;
     restricted_resync=restricted_operation;
     gap_resync=bus_monitoring;
-    protocol_exception_integrating=0;
+    protocol_exception_integrating=fd_tolerant_classical;
     protocol_exception_events=0; protocol_exception_idle_bits=0;
     overload_requested=0; overload_sent=0; overload_reactive=0; overload_timeouts=0;
     rtr_cancelled+=rtr_pending.size(); rtr_pending.delete();
@@ -848,7 +854,7 @@ interface can_responder_if  (
     logic [31:0] data[$], info[$], empty[$];
     int unsigned rc;
     if(node_state()==BUS_OFF) begin recover(1); return; end
-    if(restricted_operation || bus_monitoring || overload_enabled) begin
+    if(fd_tolerant_classical || restricted_operation || bus_monitoring || overload_enabled) begin
       fd_receive(rx_nominal_ticks,rx_data_ticks,1,q);
       if(q!=null) begin
         notify_request(q);
@@ -883,11 +889,16 @@ interface can_responder_if  (
   endtask
   always @(negedge rst_n) if(fd_source_running) idle();
   bit mixed_fd_rx=0;
+  function automatic bit mixed_receive_enabled();
+    return mixed_fd_rx || fd_tolerant_classical;
+  endfunction
+
   int unsigned rx_nominal_ticks=1,rx_data_ticks=1;
   task automatic serve();
     if(running || fd_source_running) $fatal(1,"CAN node already active");
     if(rtr_capacity) begin
-      if(!mixed_fd_rx || !rtr_search_limit) $fatal(1,"RTR table requires mixed receive and a search budget");
+      if(!mixed_receive_enabled() || !rtr_search_limit)
+        $fatal(1,"RTR table requires mixed receive and a search budget");
       listen_idle=1; ack_idle=1; follow_winner=1; ack_winner=1;
     end
     running=1;
@@ -901,7 +912,7 @@ interface can_responder_if  (
             monitoring_at_entry=bus_monitoring;
             fork
               begin
-                if(mixed_fd_rx || restricted_operation || monitoring_at_entry || overload_enabled) begin
+                if(mixed_receive_enabled() || restricted_operation || monitoring_at_entry || overload_enabled) begin
                   if(!rx_nominal_ticks || !rx_data_ticks) $fatal(1,"Invalid CAN sample periods");
                   fd_run(rx_nominal_ticks,rx_data_ticks);
                 end else forever respond();
@@ -1035,12 +1046,14 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
           receive_eof(nominal_ticks,frame);
           return;
         end
-      if(header && raw.size()==header-6 && v) begin
-        frame.meta={non_iso_fd,1'b1,1'b0,ide,2'b00};
+      if(header && raw.size()==header-(fd_tolerant_classical?7:6) && v) begin
+        bit iso_exception;
+        iso_exception=fd_tolerant_classical || !non_iso_fd;
+        frame.meta={!iso_exception,1'b1,1'b0,ide,2'b00};
         for(int i=1;i<=11;i++) frame.id=(frame.id<<1)|raw[i];
         if(ide) for(int i=14;i<=31;i++) frame.id=(frame.id<<1)|raw[i];
-        if(!non_iso_fd) protocol_exception_events++;
-        if(!non_iso_fd && protocol_exception_enable) begin
+        if(iso_exception) protocol_exception_events++;
+        if(iso_exception && protocol_exception_enable) begin
           frame.code=CAN_FD_PROTOCOL_EXCEPTION;
           protocol_exception_integrating=1;
           protocol_exception_idle_bits=0;
@@ -1154,7 +1167,8 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
   function automatic bit enqueue_rtr(input packet f);
     rtr_key_t key;
     packet response;
-    if(restricted_operation || bus_monitoring || !running || !mixed_fd_rx || !rtr_capacity || f.code || f.meta[4:3]!=2'b01)
+    if(restricted_operation || bus_monitoring || !running || !mixed_receive_enabled() ||
+       !rtr_capacity || f.code || f.meta[4:3]!=2'b01)
       return 0;
     key={f.meta[2],f.id[28:0],f.count[3:0]};
     if(!rtr_rules.exists(key) || (rtr_rules[key]==null && !ticket_mode)) return 0;
@@ -1227,7 +1241,13 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
     bit falling;
     // Synchronize to SOF even when the request began between bit boundaries.
     if(!eligible || rx!==1) begin
+      longint unsigned epoch;
+      bit initially_recessive;
+      epoch=protocol_exception_dominant_epoch;
+      initially_recessive=rx===1;
       nominal_bit(ticks,level);
+      if(fd_tolerant_classical &&
+         (!initially_recessive || epoch!=protocol_exception_dominant_epoch)) level=0;
       return;
     end
     fork begin
@@ -1250,7 +1270,7 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
     result=1; link.tx=1; sampling_fast=0;
     if(!budget || !nominal_ticks || !data_ticks) return;
     if(node_state()==BUS_OFF) begin result=4; return; end
-    established=at_boundary || (initial_idle && rx===1);
+    established=at_boundary || (initial_idle && rx===1 && !fd_tolerant_classical);
     threshold=after_frame?2:10;
     required=after_frame?3:(node_state()==ERROR_PASSIVE?19:11);
     if(gap_idle) begin
@@ -1284,7 +1304,8 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
         end
         continue;
       end
-      eligible=listen && !restricted_resync && !gap_resync && (gap_sof || established || run>=threshold);
+      eligible=(listen || fd_tolerant_classical) && !restricted_resync && !gap_resync &&
+               (gap_sof || established || run>=threshold);
       if(gap_sof) begin level=0; gap_sof=0; end
       else search_bit(nominal_ticks,eligible,level);
       if(rst_n!==1) begin result=7; return; end
@@ -1368,7 +1389,7 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
     snapshot=new q;
     if(q.needs_reply) begin
       issued[q.ticket]=snapshot;
-      if(running && mixed_fd_rx) begin
+      if(running && mixed_receive_enabled()) begin
         packet saved;
         saved=new q;
         rtr_waiting[q.ticket]=saved;
@@ -1391,7 +1412,7 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
     key=request.ticket;
     if(!request.needs_reply || request.epoch!=reset_epoch || !issued.exists(key) ||
        issued[key]!=request || answers.exists(key)) return 0;
-    if(running && mixed_fd_rx) begin
+    if(running && mixed_receive_enabled()) begin
       packet remote_request;
       if(restricted_operation || !rtr_waiting.exists(key)) return 0;
       remote_request=rtr_waiting[key];
