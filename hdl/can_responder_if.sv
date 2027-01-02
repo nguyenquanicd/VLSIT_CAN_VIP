@@ -138,6 +138,11 @@ interface can_responder_if  (
   bit overload_enabled,gap_idle,gap_sof,gap_resync;
   int unsigned overload_requested,overload_sent,overload_reactive,overload_timeouts;
   int unsigned overload_budget=128;
+  bit transmit_pause_enable,transmit_pause_pending,transmit_pause_at_gap;
+  realtime transmit_pause_boundary;
+  longint unsigned transmit_pause_tick=0,transmit_pause_start_tick,transmit_pause_epoch;
+  always @(negedge clk) if(transmit_pause_pending) transmit_pause_tick<=transmit_pause_tick+1;
+  always @(negedge rst_n) transmit_pause_pending=0;
 
   function automatic void set_restricted_operation(input bit enable);
     if(enable && !restricted_operation) begin
@@ -145,12 +150,14 @@ interface can_responder_if  (
       overload_requested=0;
     end else if(!enable) restricted_resync=0;
     restricted_operation=enable;
+    transmit_pause_pending=0;
     gap_idle=0; gap_sof=0; gap_resync=0;
   endfunction
 
   function automatic void set_bus_monitoring(input bit enable);
     if(enable==bus_monitoring) return;
     link.tx=1;
+    transmit_pause_pending=0;
     gap_idle=0; gap_sof=0; gap_resync=1; retry_boundary=0;
     if(enable) begin
       overload_requested=0;
@@ -593,7 +600,7 @@ interface can_responder_if  (
   endfunction
   task automatic fd_send(input packet frame,input bit ide,brs,esi,
                          input int unsigned nominal_ticks,data_ticks,output bit ack,
-                         input bit classical=0,rtr=0);
+                         input bit classical=0,rtr=0,input int unsigned pause_search_limit=256);
     bit raw[$],coded[$],prev,feedback;
     bit [3:0] dlc,sbc;
     bit [20:0] crc,poly;
@@ -609,6 +616,11 @@ interface can_responder_if  (
     clear_tdc_observations();
     if(restricted_operation || bus_monitoring || protocol_exception_integrating ||
        tx_errors>=256 || !valid_frame(frame,ide,brs,classical,rtr) || !nominal_ticks || !data_ticks) return;
+    if(transmit_pause_enable && transmit_pause_pending) begin
+      int unsigned admission;
+      seek_bus(nominal_ticks,data_ticks,pause_search_limit,0,1,ack_idle,0,0,0,admission);
+      if(admission || restricted_operation || bus_monitoring) return;
+    end
     dlc=frame.count;
     stuff_width=non_iso_fd?0:4;
     late_error=0; late_position=0;
@@ -806,8 +818,16 @@ interface can_responder_if  (
         if(observed!==1) begin fail_tx(base_tail+2+i,nominal_ticks); return; end
       end
       ack=1; record_event(1,1,0,0);
-      if(overload_enabled) finish_spacing(nominal_ticks,1);
+      transmit_pause_pending=transmit_pause_enable && rst_n===1;
+      transmit_pause_at_gap=0;
+      if(overload_enabled || transmit_pause_pending) finish_spacing(nominal_ticks,1);
       else bit_wait(3,nominal_ticks,0);
+      if(transmit_pause_pending) begin
+        transmit_pause_at_gap=gap_idle;
+        transmit_pause_boundary=$realtime;
+        transmit_pause_start_tick=transmit_pause_tick;
+        transmit_pause_epoch=protocol_exception_dominant_epoch;
+      end
     end
   endtask
 
@@ -837,6 +857,7 @@ interface can_responder_if  (
     link.idle(); link.ack_enabled=1; tx_errors=0; rx_errors=0;
     recovery_samples=0; recovery_groups=0; recovery_run=0;
     retry_boundary=0; gap_idle=0; gap_sof=0; gap_resync=0;
+    transmit_pause_pending=0;
     restricted_resync=restricted_operation;
     gap_resync=bus_monitoring;
     protocol_exception_integrating=fd_tolerant_classical;
@@ -943,13 +964,15 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
     bit eof_trigger;
     for(int i=0;i<8;i++) begin
       sample_fd(nominal_ticks,level);
-      if(i==7 && level===0 && frame.code==0 && (overload_enabled || restricted_operation || bus_monitoring))
+      if(i==7 && level===0 && frame.code==0 && (overload_enabled || restricted_operation ||
+                                                bus_monitoring || transmit_pause_enable))
         eof_trigger=1;
       else if(level!==1) frame.code=4;
       if(auto_error_flags && frame.code) break;
     end
+    if(frame.code==0) transmit_pause_pending=0;
     record_event(0,frame.code==0,0,0);
-    if(frame.code==0 && (overload_enabled || restricted_operation || bus_monitoring))
+    if(frame.code==0 && (overload_enabled || restricted_operation || bus_monitoring || transmit_pause_enable))
       finish_spacing(nominal_ticks,0,eof_trigger);
   endtask
 
@@ -1266,16 +1289,24 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
     input rx_filter accept_rule=null,input bit at_boundary=0);
     longint unsigned run,required;
     int unsigned threshold,received;
-    bit established;
+    bit established,pause_boundary;
     result=1; link.tx=1; sampling_fast=0;
     if(!budget || !nominal_ticks || !data_ticks) return;
     if(node_state()==BUS_OFF) begin result=4; return; end
+    if(!transmit_pause_enable) transmit_pause_pending=0;
+    if(transmit_pause_pending && $realtime!=transmit_pause_boundary) begin
+      // A caller may have released ownership between source operations.
+      if(gap_sof || (transmit_pause_at_gap && transmit_pause_epoch!=protocol_exception_dominant_epoch)) begin
+        gap_idle=0; gap_sof=0; gap_resync=1;
+        transmit_pause_at_gap=0;
+      end
+    end
     established=at_boundary || (initial_idle && rx===1 && !fd_tolerant_classical);
     threshold=after_frame?2:10;
     required=after_frame?3:(node_state()==ERROR_PASSIVE?19:11);
     if(gap_idle) begin
       established=1;
-      if(node_state()!=ERROR_PASSIVE) required=0;
+      if(node_state()!=ERROR_PASSIVE || (transmit_pause_enable && !transmit_pause_pending)) required=0;
     end
     gap_idle=0;
     if(restricted_resync || gap_resync || gap_sof || protocol_exception_integrating) begin
@@ -1287,12 +1318,27 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
       required=0; established=1;
     end
     retry_boundary=0;
+    pause_boundary=transmit_pause_pending && transmit_pause_at_gap && !gap_resync &&
+                   !restricted_resync && !protocol_exception_integrating;
+    if(pause_boundary) begin
+      longint unsigned elapsed,holdoff;
+      // The nominal pause and error-passive suspend both start at the end of intermission.
+      holdoff=node_state()==ERROR_PASSIVE?8:2;
+      if(nominal_ns>0 && data_ns>0)
+        elapsed=longint'($floor(($realtime-transmit_pause_boundary)/nominal_ns));
+      else elapsed=(transmit_pause_tick-transmit_pause_start_tick)/nominal_ticks;
+      established=1;
+      required=elapsed>=holdoff?0:holdoff-elapsed;
+    end else if(transmit_pause_pending) required+=2;
     required+=guard_bits;
     run=0; received=0;
-    if(!wanted && !required) begin result=0; return; end
+    if(!wanted && !required && (!transmit_pause_pending || rx===1)) begin
+      transmit_pause_pending=0; result=0; return;
+    end
     repeat(budget) begin
       logic level;
       bit eligible;
+      longint unsigned dominant_epoch;
       if(protocol_exception_integrating) begin
         sample_protocol_integration(nominal_ticks);
         if(rst_n!==1) begin result=7; return; end
@@ -1300,22 +1346,25 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
         if(!protocol_exception_integrating) begin
           run=protocol_exception_idle_bits;
           established=1;
-          if(!wanted && run>=required) begin result=0; return; end
+          if(!wanted && run>=required) begin transmit_pause_pending=0; result=0; return; end
         end
         continue;
       end
-      eligible=(listen || fd_tolerant_classical) && !restricted_resync && !gap_resync &&
+      eligible=(listen || fd_tolerant_classical || transmit_pause_pending) && !restricted_resync && !gap_resync &&
                (gap_sof || established || run>=threshold);
+      dominant_epoch=protocol_exception_dominant_epoch;
       if(gap_sof) begin level=0; gap_sof=0; end
       else search_bit(nominal_ticks,eligible,level);
       if(rst_n!==1) begin result=7; return; end
       idle_samples++;
+      if(transmit_pause_pending && level===1 && dominant_epoch!=protocol_exception_dominant_epoch)
+        level=1'bx;
       if(level===1) begin
         run++;
         if((restricted_resync || gap_resync) && run>=11) begin
           restricted_resync=0; gap_resync=0; established=1;
         end
-        if(!wanted && run>=required) begin result=0; return; end
+        if(!wanted && run>=required) begin transmit_pause_pending=0; result=0; return; end
       end else if(eligible && level===0) begin
         packet f;
         wire_prefix_t prefix;
@@ -1333,12 +1382,14 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
         run=0; established=gap_idle;
         threshold=f.code?10:2;
         required=(f.code?64'd11:64'd3)+guard_bits;
-        if(gap_idle && !f.code && node_state()!=ERROR_PASSIVE) required=guard_bits;
+        if(gap_idle && !f.code && (node_state()!=ERROR_PASSIVE || transmit_pause_enable)) required=guard_bits;
+        if(transmit_pause_pending) required+=2;
         gap_idle=0;
         if(!wanted && !required && !gap_sof && !restricted_resync && !gap_resync) begin result=0; return; end
       end else begin
         established=0; run=0; threshold=10;
         required=(node_state()==ERROR_PASSIVE?64'd19:64'd11)+guard_bits;
+        if(transmit_pause_pending) required+=2;
       end
     end
     result=5;

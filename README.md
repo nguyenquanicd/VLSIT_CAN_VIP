@@ -90,6 +90,8 @@ See [CAN fault confinement and recovery](spec/confinement.md) for sampled error 
 
 See [Classical transmission and listening windows](spec/listening.md) for data and remote frames, receive-only commands and optional reception while waiting to transmit.
 
+See [Transmit Pause](spec/transmit_pause.md) for the optional two-bit holdoff after a successful local transmission.
+
 ## Receive acceptance and RTR replies
 
 See [filtered reception](spec/acceptance.md) for masked frame selection, retained background records and response timeouts.
