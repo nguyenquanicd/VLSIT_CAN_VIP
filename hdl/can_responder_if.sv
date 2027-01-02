@@ -9,6 +9,7 @@ package can_responder_pkg;
   endfunction
 
   typedef enum {TDC_DISABLED,TDC_MANUAL,TDC_AUTOMATIC} tdc_mode_t;
+  localparam int unsigned CAN_FD_PROTOCOL_EXCEPTION=18;
 
   typedef struct packed {
     int unsigned no_ack,lost_arbitration,bit_error;
@@ -123,6 +124,16 @@ interface can_responder_if  (
   bit restricted_operation,restricted_resync;
   // Bosch predecessor FD format. Configure while the bus is idle.
   bit non_iso_fd;
+  bit protocol_exception_enable=1;
+  bit protocol_exception_integrating;
+  int unsigned protocol_exception_events=0,protocol_exception_idle_bits=0;
+  longint unsigned protocol_exception_dominant_epoch=0;
+  always @(rx) if(rx!==1) protocol_exception_dominant_epoch++;
+  always @(negedge rst_n) begin
+    protocol_exception_integrating=0;
+    protocol_exception_events=0;
+    protocol_exception_idle_bits=0;
+  end
   bit overload_enabled,gap_idle,gap_sof,gap_resync;
   int unsigned overload_requested,overload_sent,overload_reactive,overload_timeouts;
   int unsigned overload_budget=128;
@@ -301,6 +312,20 @@ interface can_responder_if  (
     end
   endtask
 
+  task automatic sample_protocol_integration(input int unsigned nominal_ticks);
+    longint unsigned epoch;
+    logic level;
+    bit recessive_at_boundary;
+    epoch=protocol_exception_dominant_epoch;
+    recessive_at_boundary=rx===1;
+    nominal_bit(nominal_ticks,level);
+    if(rst_n!==1) return;
+    if(recessive_at_boundary && level===1 && rx===1 &&
+       protocol_exception_dominant_epoch==epoch) protocol_exception_idle_bits++;
+    else protocol_exception_idle_bits=0;
+    if(protocol_exception_idle_bits==11) protocol_exception_integrating=0;
+  endtask
+
   task automatic recover_window(input int unsigned nominal_ticks,
       input longint unsigned budget,output bit recovered);
     logic observed;
@@ -468,6 +493,10 @@ interface can_responder_if  (
     flag_finished=$realtime;
   endtask
 
+  function automatic bit reportable_rx_fault(input packet frame);
+    return frame!=null && frame.code!=0 && frame.code!=CAN_FD_PROTOCOL_EXCEPTION;
+  endfunction
+
   // Enter on a bit boundary and return at the next boundary.
 
 
@@ -573,7 +602,8 @@ interface can_responder_if  (
     last_winner=null;
     ack=0; arbitration_lost=0; tx_bit_error=0; lost_at=0;
     clear_tdc_observations();
-    if(restricted_operation || bus_monitoring || tx_errors>=256 || !valid_frame(frame,ide,brs,classical,rtr) || !nominal_ticks || !data_ticks) return;
+    if(restricted_operation || bus_monitoring || protocol_exception_integrating ||
+       tx_errors>=256 || !valid_frame(frame,ide,brs,classical,rtr) || !nominal_ticks || !data_ticks) return;
     dlc=frame.count;
     stuff_width=non_iso_fd?0:4;
     late_error=0; late_position=0;
@@ -701,7 +731,7 @@ interface can_responder_if  (
           sampling_fast=0;
           if(!fd_source_running) notify_request(winner);
           last_winner=winner;
-          if(winner.code && auto_error_flags) report_fault(nominal_ticks);
+          if(reportable_rx_fault(winner) && auto_error_flags) report_fault(nominal_ticks);
         end else if(tx_bit_error && auto_error_flags) report_fault(nominal_ticks);
         return;
       end
@@ -803,6 +833,8 @@ interface can_responder_if  (
     retry_boundary=0; gap_idle=0; gap_sof=0; gap_resync=0;
     restricted_resync=restricted_operation;
     gap_resync=bus_monitoring;
+    protocol_exception_integrating=0;
+    protocol_exception_events=0; protocol_exception_idle_bits=0;
     overload_requested=0; overload_sent=0; overload_reactive=0; overload_timeouts=0;
     rtr_cancelled+=rtr_pending.size(); rtr_pending.delete();
     rtr_cancelled+=rtr_waiting.num(); rtr_waiting.delete();
@@ -820,7 +852,7 @@ interface can_responder_if  (
       fd_receive(rx_nominal_ticks,rx_data_ticks,1,q);
       if(q!=null) begin
         notify_request(q);
-        if(auto_error_flags && q.code) report_fault(rx_nominal_ticks);
+        if(auto_error_flags && reportable_rx_fault(q)) report_fault(rx_nominal_ticks);
       end
       return;
     end
@@ -924,6 +956,11 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
     if(!nominal_ticks || !data_ticks || node_state()==BUS_OFF) begin frame.code=1; return; end
     sampling_fast=0;
     cursor=0;
+    if(protocol_exception_integrating) begin
+      gap_sof=0; gap_idle=0; input_bits.delete();
+      while(protocol_exception_integrating && rst_n===1) sample_protocol_integration(nominal_ticks);
+      if(rst_n!==1) begin frame=null; return; end
+    end
     if(restricted_resync || gap_resync) begin
       int unsigned recessive;
       recessive=0; gap_sof=0; gap_idle=0; input_bits.delete();
@@ -998,11 +1035,26 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
           receive_eof(nominal_ticks,frame);
           return;
         end
-        if(header && raw.size()==header-5) begin
+      if(header && raw.size()==header-6 && v) begin
+        frame.meta={non_iso_fd,1'b1,1'b0,ide,2'b00};
+        for(int i=1;i<=11;i++) frame.id=(frame.id<<1)|raw[i];
+        if(ide) for(int i=14;i<=31;i++) frame.id=(frame.id<<1)|raw[i];
+        if(!non_iso_fd) protocol_exception_events++;
+        if(!non_iso_fd && protocol_exception_enable) begin
+          frame.code=CAN_FD_PROTOCOL_EXCEPTION;
+          protocol_exception_integrating=1;
+          protocol_exception_idle_bits=0;
+          retry_boundary=0;
+        end else begin
+          frame.code=4;
+          record_event(0,0,0,0);
+        end
+        return;
+      end
+      if(header && raw.size()==header-5) begin
         fast=v; sampling_fast=fast; if(fast) period=data_ticks;
       end
       if(header && raw.size()==header) begin
-        if(!raw[header-8] || raw[header-7]) begin frame.code=4; record_event(0,0,0,0); return; end
         dlc=0;
         for(int i=header-4;i<header;i++) dlc=2*dlc+raw[i];
         n=header+8*fd_length(dlc);
@@ -1164,7 +1216,7 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
       decode_wire(nominal_ticks,data_ticks,1,f,empty_prefix,ticket_mode && rtr_capacity!=0);
       if(f!=null) begin
         notify_request(f);
-        if(auto_error_flags && f.code) report_fault(nominal_ticks);
+        if(auto_error_flags && reportable_rx_fault(f)) report_fault(nominal_ticks);
       end
       if(rtr_pending.size()) drain_rtr(nominal_ticks,data_ticks);
     end
@@ -1206,11 +1258,12 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
       if(node_state()!=ERROR_PASSIVE) required=0;
     end
     gap_idle=0;
-    if(restricted_resync || gap_resync || gap_sof) begin
+    if(restricted_resync || gap_resync || gap_sof || protocol_exception_integrating) begin
       established=0; threshold=10;
       required=node_state()==ERROR_PASSIVE?19:11;
     end
-    if(!restricted_resync && !gap_resync && !gap_sof && retry_boundary && flag_finished==$realtime && rx===1) begin
+    if(!restricted_resync && !gap_resync && !gap_sof && !protocol_exception_integrating &&
+       retry_boundary && flag_finished==$realtime && rx===1) begin
       required=0; established=1;
     end
     retry_boundary=0;
@@ -1220,6 +1273,17 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
     repeat(budget) begin
       logic level;
       bit eligible;
+      if(protocol_exception_integrating) begin
+        sample_protocol_integration(nominal_ticks);
+        if(rst_n!==1) begin result=7; return; end
+        idle_samples++;
+        if(!protocol_exception_integrating) begin
+          run=protocol_exception_idle_bits;
+          established=1;
+          if(!wanted && run>=required) begin result=0; return; end
+        end
+        continue;
+      end
       eligible=listen && !restricted_resync && !gap_resync && (gap_sof || established || run>=threshold);
       if(gap_sof) begin level=0; gap_sof=0; end
       else search_bit(nominal_ticks,eligible,level);
@@ -1243,7 +1307,7 @@ task automatic fd_receive(input int unsigned nominal_ticks,data_ticks,input bit 
         else notify_request(f);
         if(accept_rule==null) received++;
         else if(accept_rule.accepts(f)) received++;
-        if(f.code && acknowledge && auto_error_flags) report_fault(nominal_ticks);
+        if(reportable_rx_fault(f) && acknowledge && auto_error_flags) report_fault(nominal_ticks);
         if(wanted && received>=wanted) begin result=0; return; end
         run=0; established=gap_idle;
         threshold=f.code?10:2;

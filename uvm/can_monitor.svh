@@ -11,6 +11,7 @@ class can_transfer extends uvm_sequence_item;
   logic remote_frame;
   logic fd;
   bit non_iso_fd;
+  bit protocol_exception;
   logic brs;
   logic esi;
   logic acknowledged;
@@ -39,6 +40,7 @@ class can_transfer extends uvm_sequence_item;
     extended_id=source.extended_id;
     remote_frame=source.remote_frame;
     fd=source.fd; non_iso_fd=source.non_iso_fd;
+    protocol_exception=source.protocol_exception;
     brs=source.brs;
     esi=source.esi;
     acknowledged=source.acknowledged;
@@ -56,6 +58,7 @@ class can_transfer extends uvm_sequence_item;
     if(extended_id!==other.extended_id) return 0;
     if(remote_frame!==other.remote_frame) return 0;
     if(fd!==other.fd || non_iso_fd!=other.non_iso_fd) return 0;
+    if(protocol_exception!=other.protocol_exception) return 0;
     if(brs!==other.brs) return 0;
     if(esi!==other.esi) return 0;
     if(acknowledged!==other.acknowledged) return 0;
@@ -77,6 +80,7 @@ class can_transfer extends uvm_sequence_item;
     text={text,$sformatf(" extended_id=%0h",extended_id)};
     text={text,$sformatf(" remote_frame=%0h",remote_frame)};
     text={text,$sformatf(" fd=%0h",fd)};
+    text={text,$sformatf(" protocol_exception=%0b",protocol_exception)};
     text={text,$sformatf(" brs=%0h",brs)};
     text={text,$sformatf(" esi=%0h",esi)};
     text={text,$sformatf(" acknowledged=%0h",acknowledged)};
@@ -105,6 +109,7 @@ class can_transfer extends uvm_sequence_item;
     recorder.record_field("crc",crc,$bits(crc),UVM_HEX);
     recorder.record_field("stuff_count",stuff_count,$bits(stuff_count),UVM_HEX);
     recorder.record_field("non_iso_fd",non_iso_fd,1,UVM_BIN);
+    recorder.record_field("protocol_exception",protocol_exception,1,UVM_BIN);
     recorder.record_field("stuff_code",stuff_code,$bits(stuff_code),UVM_HEX);
     recorder.record_field("late_ticks",late_ticks,64,UVM_DEC);
     recorder.record_field("early_ticks",early_ticks,64,UVM_DEC);
@@ -211,7 +216,7 @@ class can_monitor extends uvm_monitor;
   longint unsigned idle_run;
   bit previous_bit,expect_final_stuff,extra_crc_delimiter,wake_frame_pending;
   typedef enum {GAP_NONE,GAP_INTERMISSION,GAP_FLAG,GAP_DELIMITER,
-                GAP_ERROR_SYNC,GAP_ERROR_FLAG,GAP_ERROR_DELIMITER} gap_state_t;
+                GAP_ERROR_SYNC,GAP_ERROR_FLAG,GAP_ERROR_DELIMITER,GAP_PROTOCOL_INTEGRATION} gap_state_t;
   gap_state_t gap_state;
   int unsigned gap_countdown,gap_recessive,gap_dominant,gap_frames;
   int unsigned overload_frames=0,overload_malformed=0;
@@ -376,6 +381,16 @@ class can_monitor extends uvm_monitor;
       header=frame.extended_id?(v?41:39):(v?22:19);
     end
     if(!header) return;
+    if(frame.fd && index==header-7 && v===1) begin
+      frame.protocol_exception=!frame.non_iso_fd;
+      if(frame.protocol_exception && cfg.monitor_protocol_exception_enable) begin
+        frame.reason="CAN FD protocol exception";
+        publish(frame); frame=null; idle_run=0;
+        gap_state=GAP_PROTOCOL_INTEGRATION;
+      end else if(cfg.monitor_error_spacing) begin_error_spacing("recessive CAN FD res bit");
+      else terminate_partial(0,"recessive CAN FD res bit");
+      return;
+    end
     if(frame.fd && index==header-6) frame.brs=v;
     if(frame.fd && index==header-5) frame.esi=v;
     if(index==header-1) begin
@@ -407,6 +422,12 @@ class can_monitor extends uvm_monitor;
 
   function void monitor_interframe(logic level);
     bit fast_recovery;
+    if(gap_state==GAP_PROTOCOL_INTEGRATION) begin
+      if(level===1) idle_run++;
+      else idle_run=0;
+      if(idle_run>=64'd11*cfg.nominal_ticks) gap_state=GAP_NONE;
+      return;
+    end
     fast_recovery=gap_state==GAP_ERROR_SYNC ||
       (gap_state inside {GAP_ERROR_FLAG,GAP_ERROR_DELIMITER} && fast_error_ticks_left!=0);
     if(fast_recovery) begin
